@@ -5,6 +5,7 @@ struct LibraryView: View {
     var picture: String?
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var type
     @AppStorage("asList") private var asList = false
     @AppStorage("order") private var order = ShelfOrder.newest
     @State private var onlyMissing = false
@@ -25,7 +26,7 @@ struct LibraryView: View {
                     if let problem = model.problem { trouble(problem) }
                     if model.loaded { library } else if model.problem == nil { ProgressView("Getting your library").frame(maxWidth: .infinity).padding(.top, 120) }
                 }
-                .padding(.horizontal, 16).padding(.bottom, 32).frame(maxWidth: 760).frame(maxWidth: .infinity)
+                .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32).frame(maxWidth: 760).frame(maxWidth: .infinity)
             }
             .background(Look.night.ignoresSafeArea())
             .navigationTitle("Library")
@@ -123,9 +124,9 @@ struct LibraryView: View {
                 HStack(spacing: 12) {
                     Icon(build: b, side: 48)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(b.name).font(.body.weight(.semibold)).lineLimit(1)
-                        Text(facts(b)).font(.footnote).foregroundColor(Look.soft).lineLimit(1)
-                        Text(line(app)).font(.footnote).foregroundColor(app.hasUpdate ? Look.mint : Look.soft).lineLimit(1)
+                        Text(b.name).font(.body.weight(.semibold)).lineLimit(type.isAccessibilitySize ? 3 : 1)
+                        Text(facts(b)).font(.footnote).foregroundColor(Look.soft).lineLimit(type.isAccessibilitySize ? 3 : 1)
+                        Text(line(app)).font(.footnote).foregroundColor(app.hasUpdate ? Look.mint : Look.soft).lineLimit(type.isAccessibilitySize ? 3 : 1)
                     }
                     Spacer(minLength: 0)
                 }
@@ -142,7 +143,7 @@ struct LibraryView: View {
     private func line(_ app: ShelfApp) -> String {
         let when = app.newest.added.map { "added \(Look.day($0))" }
         if case .update(let from) = app.state { return (from.isEmpty || from == app.newest.version ? "New build" : "You have \(from)") + (when.map { ", \($0)" } ?? "") }
-        return when.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? app.id
+        return when?.opened ?? app.id
     }
 
     private func blank(_ title: String, _ words: String) -> some View {
@@ -162,7 +163,7 @@ struct LibraryView: View {
     }
 
     private func pose() {
-        asList = picture == "list"; order = .newest
+        asList = picture == "list" || picture == "flow"; order = .newest
         if picture == "details" { open = Chosen(id: "uk.co.jzmxl.cookalong") }
         if picture == "refused" { open = Chosen(id: "sample.player") }
         if picture == "settings" { settings = true }

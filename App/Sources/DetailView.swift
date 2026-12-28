@@ -28,7 +28,7 @@ struct DetailView: View {
                 VStack(spacing: 0) {
                     fact("Version", b.version)
                     fact("Size", Look.size(b.bytes))
-                    fact("Added", b.added.map { Look.day($0) } ?? "")
+                    fact("Added", b.added.map { Look.day($0).opened } ?? "")
                     fact("Needs", b.minimumIOS.map { "iOS \($0) or later" } ?? "")
                     fact("App ID", b.bundleID, last: true)
                 }

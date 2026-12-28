@@ -49,13 +49,15 @@ struct Icon: View {
     }
 }
 
+extension String { var opened: String { prefix(1).uppercased() + dropFirst() } }
+
 struct Wide: ButtonStyle {
     var quiet = false
     @Environment(\.isEnabled) private var on
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.headline).frame(maxWidth: .infinity, minHeight: 50).padding(.horizontal, 12)
-            .foregroundColor(quiet ? .white : Look.ink).background(quiet ? Look.raised : Look.mint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .opacity(on ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+            .foregroundColor(!on ? Look.soft : quiet ? .white : Look.ink).background(quiet || !on ? Look.raised : Look.mint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
 

@@ -3,9 +3,31 @@ import SwiftUI
 
 /// Made-up apps for the test pictures. Only used when launched with "-demo". Nothing is sent anywhere.
 @MainActor enum Demo {
+    /// Signs in and installs for real, against a pretend appdb inside the app.
+    static func practice() -> ShelfModel {
+        let asked = Counter()
+        let m = ShelfModel(live: false) { r in
+            let data: String
+            switch r.url!.lastPathComponent {
+            case "link": data = #"{"link_token":"practice","profile_service":null}"#
+            case "get_ipas": data = #"[{"id":"9","name":"Games","bundle_id":"uk.co.jzmxl.games","bundle_version":"1.0","size":"31000000","updated_at":1798400000,"min_ios_version":"16.0","installation_ticket":"t"},{"id":5,"name":"NAS Downloads","bundle_id":"uk.co.jzmxl.nas","bundle_version":"2.1","size":9800000,"updated_at":"1798200000","min_ios_version":"16.0","installation_ticket":"t"}]"#
+            case "install": data = #"{"command_uuid":"U","installation_type":"itms-services","installation_history_uuid":"H"}"#
+            case "get_status":
+                let n = await asked.next()
+                data = n < 3 ? #"[{"uuid":"U","status":"pending","params":"{}"}]"# : #"[{"uuid":"U","status":"ok","params":"{\"manifest_uri\":\"https:\/\/example.com\/m\",\"is_installation_finished\":\#(n > 7)}"}]"#
+            default: data = "[]"
+            }
+            return (Data(#"{"success":true,"errors":[],"total":null,"data":\#(data)}"#.utf8), 200)
+        }
+        Task { await m.signIn("AbCd1234"); m.apps.sorted { $0.id < $1.id }.forEach { m.install($0.newest) } }
+        return m
+    }
+    private actor Counter { var n = 0; func next() -> Int { n += 1; return n } }
+
     static func model(_ picture: String) -> ShelfModel {
         let m = ShelfModel(live: false) { _ in throw URLError(.notConnectedToInternet) }
         if picture == "signin" { return m }
+        if picture == "flow" { return practice() }
         if picture == "wrongcode" { m.signInNote = "Invalid link code"; return m }
         func b(_ id: Int, _ name: String, _ bundle: String, _ v: String, _ mb: Double, _ daysAgo: Double, _ ios: String = "16.0", refusal: String? = nil) -> Build {
             Build(id: id, name: name, bundleID: bundle, version: v, bytes: Int64(mb * 1e6), added: .now - daysAgo * 86400, minimumIOS: ios, ticket: refusal == nil ? "t" : nil, refusal: refusal)
