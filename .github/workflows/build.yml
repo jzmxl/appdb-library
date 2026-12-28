@@ -1,0 +1,50 @@
+name: Build
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: build, cancel-in-progress: true }
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cd Kit && swift test 2>&1 | tail -30; exit ${PIPESTATUS[0]}
+  app:
+    needs: tests
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Project tool
+        run: curl -fsSL -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q /tmp/x.zip -d /tmp && echo "/tmp/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Build the .ipa
+        run: |
+          set -o pipefail
+          mkdir -p out/Payload && cd App && xcodegen --quiet
+          xcodebuild -project AppShelf.xcodeproj -scheme AppShelf -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath dev CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD" | sort -u | head -60
+          cp -R dev/Build/Products/Release-iphoneos/AppShelf.app ../out/Payload/
+          cd ../out && zip -qry AppShelf.ipa Payload && unzip -tq AppShelf.ipa && rm -r Payload
+      - name: Pictures from a simulated iPhone
+        run: |
+          set -o pipefail
+          cd App && xcodebuild -project AppShelf.xcodeproj -scheme AppShelf -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD" | sort -u; cd ..
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=[x for v in json.load(sys.stdin)['devices'].values() for x in v if 'Pro Max' in x['name']];print(d[-1]['udid'])")
+          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b > /dev/null
+          xcrun simctl install "$ID" App/sim/Build/Products/Debug-iphonesimulator/AppShelf.app
+          for s in signin wrongcode shelf list signing ready failed details refused missing settings empty offline; do
+            xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo $s > /dev/null; sleep 6
+            xcrun simctl io "$ID" screenshot "out/$s.png" 2> /dev/null
+          done
+          xcrun simctl ui "$ID" content_size accessibility-large
+          xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo list > /dev/null; sleep 6
+          xcrun simctl io "$ID" screenshot out/bigtext.png 2> /dev/null
+          cd out && for f in *.png; do sips -Z 1100 "$f" > /dev/null; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: build, path: "out/*.*", retention-days: 7 }
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create "v1.0-${{ github.run_number }}" out/AppShelf.ipa --target "$GITHUB_SHA" --title "App Shelf 1.0 (${{ github.run_number }})" --notes "Unsigned .ipa for iOS 16 or later. Sign it with your own certificate to install it."

@@ -1,0 +1,20 @@
+# App Shelf: design
+
+**Why:** see your own appdb personal library in one place and install from it on the iPhone, without going through the website.
+
+**Must do:** sign in once with an appdb link code; list the whole library; show what is new since it was installed; install with live progress; show appdb's real reason when it refuses.
+**Not now:** appdb's public catalogue, uploading, deleting, installation tweaks.
+**Must never:** put a login, certificate or library detail in this public repo, in a web address, or in a log.
+
+**Constraints:** iOS 16 or later. Unsigned .ipa from GitHub Actions. appdb API v1.7 only (v1.6 is switched off). iOS always shows its own Install prompt, once per app. iOS does not let an app see what else is installed.
+
+**Look (chosen: a mix of all three concepts):** midnight background. Progress card and "New since you installed" on top (C), then the whole library as a shelf (A) or a detailed list (B), switched by a button and remembered. Tapping an app opens a details sheet with a large Install button.
+
+**Approaches**
+- Native app talking straight to appdb (picked): nothing to host, login stays on the phone.
+- Web page: cannot keep the login safely, and browsers may block the calls.
+- Reuse the open-source n3d1117/appdb client: it targets v1.6, which appdb has turned off, and is far larger than needed.
+
+**How an install works** (same steps as appdb.to itself): `install` with type `universal`, the IPA id and its ticket -> `get_status` with `since_uuid` until `ok` with `params.manifest_uri`, or `failed` -> open `itms-services://` -> keep asking until `params.is_installation_finished`.
+
+**"Installed" rule:** the newest of (this app's own record, appdb's installation history). An app can be marked as removed by hand.
