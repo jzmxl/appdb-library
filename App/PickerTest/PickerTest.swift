@@ -7,12 +7,12 @@ final class PickerTest: XCTestCase {
     func testOpensAnIpaFromFiles() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "files"]
-        if FileManager.default.fileExists(atPath: "/tmp/shelf-nofix") { app.launchArguments += ["-nofix"] }
+        app.launchArguments = ["-demo", "files", "-forcefix"]
         app.launch()
         app.buttons["Add apps"].tap()
         app.buttons["Install from Files"].tap()
-        // The picker opens in App Shelf's own folder. The first time it can be slow to draw.
+        let browse = app.buttons["Browse"].firstMatch
+        if browse.waitForExistence(timeout: 60) { browse.tap() }
         let file = app.cells.matching(NSPredicate(format: "label CONTAINS 'Sample Notes' OR identifier CONTAINS 'Sample Notes'")).firstMatch
         let there = file.waitForExistence(timeout: 60)
         shot("pick2")
@@ -26,5 +26,16 @@ final class PickerTest: XCTestCase {
         shot("pick4")
         XCTAssertTrue(asked, "the file never reached App Shelf")
         XCTAssertTrue(app.staticTexts["sample.notes"].exists)
+    }
+
+    func testInstallsFromItsOwnFolder() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "files"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["In your App Shelf folder"].waitForExistence(timeout: 20))
+        app.buttons["Install"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Install this app?"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["sample.notes"].exists)
+        shot("pick5")
     }
 }

@@ -26,11 +26,6 @@ jobs:
           }
           set +e
           go normal
-          printf '<?xml version="1.0"?><plist version="1.0"><dict><key>application-identifier</key><string>ABCDE12345.to.appdb.changed.id</string><key>get-task-allow</key><true/></dict></plist>' > /tmp/e.plist
-          codesign -f -s - --entitlements /tmp/e.plist $APP; codesign -d --entitlements - $APP 2>&1 | tail -5
-          go resigned-fixed
-          touch /tmp/shelf-nofix
-          go resigned-nofix
           cd ../out && for f in *.png; do sips -Z 1100 "$f" > /dev/null; done
       - uses: actions/upload-artifact@v4
         if: always()

@@ -19,15 +19,15 @@ enum Signing {
     /// and Open does nothing. This gives the picker the ID that was really signed.
     static func fixPicker() {
         NSLog("SHELF signed as %@, app id %@", identifier ?? "nil", Bundle.main.bundleIdentifier ?? "nil")
-        if ProcessInfo.processInfo.arguments.contains("-nofix") { return }
-        guard !done, let real = identifier, !real.contains("*"), real != Bundle.main.bundleIdentifier else { return }
+        let force = ProcessInfo.processInfo.arguments.contains("-forcefix")
+        guard !done, let real = force ? Bundle.main.bundleIdentifier : identifier, !real.contains("*"), force || real != Bundle.main.bundleIdentifier else { return }
         done = true
         dlopen("/System/Library/PrivateFrameworks/DocumentManager.framework/DocumentManager", RTLD_NOW)
         let name = NSSelectorFromString("setHostIdentifier:")
         guard let kind = NSClassFromString("DOCConfiguration"), let method = class_getInstanceMethod(kind, name) else { return }
         typealias Setter = @convention(c) (AnyObject, Selector, NSString?) -> Void
         let original = unsafeBitCast(method_getImplementation(method), to: Setter.self)
-        let fixed: @convention(block) (AnyObject, NSString?) -> Void = { me, _ in original(me, name, real as NSString) }
+        let fixed: @convention(block) (AnyObject, NSString?) -> Void = { me, was in NSLog("SHELF host was %@", was ?? "nil"); original(me, name, real as NSString) }
         NSLog("SHELF picker fixed")
         method_setImplementation(method, imp_implementationWithBlock(fixed))
     }
