@@ -23,6 +23,7 @@ public struct IpaInfo: Equatable, Sendable {
 }
 
 public struct NotAnApp: Error, LocalizedError {
+    public init() {}
     public var errorDescription: String? { "This isn't an iPhone app file. It needs to be an .ipa." }
 }
 
