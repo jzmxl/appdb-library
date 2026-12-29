@@ -61,6 +61,11 @@ final class TrackTests: XCTestCase {
         let l = c.components(separatedBy: "\r\n")
         XCTAssertTrue(l[0].hasSuffix("\"Install seconds\"")); XCTAssertTrue(l[1].contains("\"'=SUM(1)\",\"1\",18.4,\"Installed\",\"\",,,,38,")); XCTAssertTrue(l[2].contains("\"Failed\",\"Said \"\"no\"\", twice\""))
     }
+    func testWaitingForASignedCopyIsCounted() {
+        var t = Track([.download], bytes: 2_000_000, now: t0); t.begin(.download, now: t0)
+        let plain = t.usual(.download, Guess()); t.signsFirst = true
+        XCTAssertGreaterThan(t.usual(.download, Guess()), plain + 20); XCTAssertNotNil(t.progress(Guess(), now: t0 + 10).left)
+    }
     func testIpaInsideAZip() throws {
         let d = try folder(), out = try IpaFile.unwrap(fixture("Wrapped", "zip")) { d }
         XCTAssertEqual(out.map(\.lastPathComponent).sorted(), ["Evil.ipa", "Sample.ipa"])

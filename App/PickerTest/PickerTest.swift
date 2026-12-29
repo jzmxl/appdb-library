@@ -93,7 +93,6 @@ final class PickerTest: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["1 more waiting"].waitForExistence(timeout: 20)); sleep(3)
         XCUIDevice.shared.press(.home); sleep(6)
-        print("STEP island", home.staticTexts.allElementsBoundByIndex.prefix(40).map(\.label))
         home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.028)).press(forDuration: 1.5); sleep(6)
         home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap(); sleep(2)
         let lock = NSSelectorFromString("pressLockButton")

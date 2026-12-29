@@ -57,7 +57,7 @@ extension ShelfModel {
             switch u.phase { case .done: mood = .done; case .failed: mood = .failed; default: mood = .going }
         } else { return nil }
         let at = t.current.flatMap { t.kinds.firstIndex(of: $0) } ?? t.kinds.firstIndex { t.took[$0] == nil } ?? max(0, t.kinds.count - 1)
-        let usual = t.kinds.indices.contains(at) ? guess.seconds(t.kinds[at], t.bytes) : 5
+        let usual = t.kinds.indices.contains(at) ? t.usual(t.kinds[at], guess) : 5
         return Trip.ContentState(name: name, steps: t.kinds.map { $0.rawValue.opened }, at: at, from: t.since, until: t.since + max(3, usual),
                                  part: mood == .going ? t.fraction.map { ($0 * 20).rounded() / 20 } : nil, mood: mood, waiting: queue.count + waitingUploads.count)
     }

@@ -13,6 +13,10 @@ public struct Track: Equatable, Sendable {
     /// Real progress, for the steps that report it. It never goes backwards.
     public private(set) var fraction: Double?
 
+    /// Set while appdb signs a copy before it can be downloaded, which adds a signing's worth of waiting.
+    public var signsFirst = false
+    public func usual(_ k: StepKind, _ guess: Guess) -> Double { guess.seconds(k, bytes) + (k == .download && signsFirst ? guess.seconds(.sign, bytes) : 0) }
+
     public init(_ kinds: [StepKind], bytes: Int64, now: Date = Date()) { self.kinds = kinds; self.bytes = bytes; since = now }
 
     public mutating func begin(_ k: StepKind, now: Date = Date()) {
@@ -42,7 +46,7 @@ public struct Track: Equatable, Sendable {
     public func progress(_ guess: Guess, now: Date = Date()) -> (done: Double, left: Double?) {
         var all = 0.0, done = 0.0, left = 0.0, late = false
         for k in kinds {
-            let usual = guess.seconds(k, bytes)
+            let usual = self.usual(k, guess)
             all += usual
             if took[k] != nil && k != current { done += usual; continue }
             guard k == current else { left += usual; continue }

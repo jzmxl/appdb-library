@@ -207,6 +207,7 @@ extension ShelfModel {
         } else {
             // Tickets go stale, so ask for a new one.
             await refreshAnew()
+            change(u.id) { $0.track.signsFirst = true }
             let c = client, get = download
             let started = try await c.requestFile(builds.first { $0.id == b.id } ?? b)
             // appdb lists this as an install, which it isn't.
@@ -217,7 +218,7 @@ extension ShelfModel {
                 try await get(m, list) { _ in }
                 return try Data(contentsOf: list)
             }
-            change(u.id) { $0.track.restart() }
+            change(u.id) { $0.track.signsFirst = false; $0.track.restart() }
             try await steady(u.id) { try? FileManager.default.removeItem(at: file); try await get(link, file, progress(u.id, fetching: true)) }
         }
         guard try await Task.detached(operation: { try IpaFile.read(file) }).value.bundleID == b.bundleID else { throw AppdbError.refused("appdb changed this app's ID when it signed the copy, so that copy can't be used.") }

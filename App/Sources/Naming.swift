@@ -4,8 +4,8 @@ import SwiftUI
 
 /// Makes icon pictures.
 enum IconArt {
-    static let symbols = ["gamecontroller.fill", "play.fill", "music.note", "camera.fill", "car.fill", "house.fill", "book.fill", "cart.fill", "fork.knife", "bolt.fill", "star.fill", "heart.fill", "message.fill", "wrench.adjustable.fill", "externaldrive.fill", "globe"]
-    static let colours: [Color] = Look.tiles + [Color(red: 0.13, green: 0.15, blue: 0.21), Color(red: 0.75, green: 0.18, blue: 0.20)]
+    static let symbols = ["gamecontroller.fill", "play.fill", "music.note", "camera.fill", "car.fill", "house.fill", "book.fill", "cart.fill", "fork.knife", "bolt.fill", "star.fill", "heart.fill", "message.fill", "globe"]
+    static let colours: [Color] = Look.tiles + [Color(red: 0.13, green: 0.15, blue: 0.21)]
 
     /// The middle square of a picture, with no see-through parts, which iOS would show as black.
     static func square(_ image: UIImage, side: CGFloat) -> Data? {
@@ -97,7 +97,7 @@ struct NameIconView: View {
                     .padding(14).panel()
 
                     if let build {
-                        Button(model.extras.icons[id] == icon && !model.extras.needsDressing(build) ? "Save and reinstall" : "Save and install") { save(); model.install(build); close(); installed() }
+                        Button("Save and install") { save(); model.install(build); close(); installed() }
                             .buttonStyle(Wide()).disabled(build.ticket == nil || model.isBusy(build))
                     }
                     Text("Used every time you install or update \(name). " + (build == nil ? "" : "A new icon goes inside the app, so App Installer gets the file, changes it and uploads it again. Your data in the app stays.")).font(.footnote).foregroundColor(Look.soft)
@@ -121,7 +121,7 @@ struct NameIconView: View {
         VStack(alignment: .leading, spacing: 8) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 44))], spacing: 6) {
                 ForEach(IconArt.colours.indices, id: \.self) { i in
-                    Button { colour = i; draw() } label: { Circle().fill(IconArt.colours[i]).frame(width: 32, height: 32).overlay { if i == colour { Circle().stroke(.white, lineWidth: 2) } }.frame(width: 44, height: 44) }
+                    Button { colour = i; draw() } label: { Circle().fill(IconArt.colours[i]).frame(width: 32, height: 32).overlay { Circle().stroke(i == colour ? .white : Look.soft.opacity(0.35), lineWidth: i == colour ? 2.5 : 1) }.frame(width: 44, height: 44) }
                         .accessibilityLabel("Colour \(i + 1)").accessibilityAddTraits(i == colour ? .isSelected : [])
                 }
             }
