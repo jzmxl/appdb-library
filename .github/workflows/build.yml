@@ -34,12 +34,14 @@ jobs:
           ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=[x for v in json.load(sys.stdin)['devices'].values() for x in v if 'Pro Max' in x['name']];print(d[-1]['udid'])")
           xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b > /dev/null
           xcrun simctl install "$ID" App/sim/Build/Products/Debug-iphonesimulator/AppShelf.app
-          for s in signin wrongcode shelf list signing ready failed details refused missing settings empty offline; do
+          for s in signin shelf list signing failed details refused missing select news accent uploads review link sources settings storage activity empty offline; do
             xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo $s > /dev/null; sleep 6
             xcrun simctl io "$ID" screenshot "out/$s.png" 2> /dev/null
           done
           xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo flow > /dev/null
-          for n in 1 2 3 4; do sleep 6; xcrun simctl io "$ID" screenshot "out/flow$n.png" 2> /dev/null; done
+          for n in 1 2 3; do sleep 8; xcrun simctl io "$ID" screenshot "out/flow$n.png" 2> /dev/null; done
+          xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo fileflow > /dev/null
+          for n in 1 2 3 4 5 6; do sleep 5; xcrun simctl io "$ID" screenshot "out/file$n.png" 2> /dev/null; done
           xcrun simctl ui "$ID" content_size accessibility-large
           xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo list > /dev/null; sleep 6
           xcrun simctl io "$ID" screenshot out/bigtext.png 2> /dev/null
@@ -49,4 +51,4 @@ jobs:
         with: { name: build, path: "out/*.*", retention-days: 7 }
       - name: Publish
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "v1.0-${{ github.run_number }}" out/AppShelf.ipa --target "$GITHUB_SHA" --title "App Shelf 1.0 (${{ github.run_number }})" --notes "Unsigned .ipa for iOS 16 or later. Sign it with your own certificate to install it."
+        run: gh release create "v2.0-${{ github.run_number }}" out/AppShelf.ipa --target "$GITHUB_SHA" --title "App Shelf 2.0 (${{ github.run_number }})" --notes "Unsigned .ipa for iOS 16 or later. Sign it with your own certificate to install it."

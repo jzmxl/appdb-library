@@ -34,12 +34,14 @@ public struct ShelfApp: Identifiable, Equatable, Sendable {
     public var hasUpdate: Bool { if case .update = state { return true }; return false }
 }
 
-public enum ShelfOrder: String, CaseIterable, Sendable { case newest = "Newest", name = "Name", size = "Size" }
+public enum ShelfOrder: String, CaseIterable, Sendable { case newest = "Newest", name = "Name", size = "Size", installed = "Last installed" }
+
+public enum ShelfFilter: String, CaseIterable, Sendable { case all = "All", updates = "Updates", missing = "Not installed", pinned = "Pinned", hidden = "Hidden" }
 
 public enum Shelf {
     /// Puts builds of the same app together and works out what is installed.
     public static func arrange(_ builds: [Build], history all: [PastInstall], own: [String: InstallRecord], ignoring: Set<String> = []) -> [ShelfApp] {
-        let history = all.filter { !ignoring.contains($0.uuid) }
+        let history = all.filter { $0.error == nil && !ignoring.contains($0.uuid) }
         return Dictionary(grouping: builds) { $0.bundleID.isEmpty ? "id-\($0.id)" : $0.bundleID }.map { key, group in
             let sorted = group.sorted { ($0.added ?? .distantPast, $0.id) > ($1.added ?? .distantPast, $1.id) }
             let ids = Set(group.map(\.id)), names = Set(group.map { $0.name.lowercased() })
@@ -50,19 +52,32 @@ public enum Shelf {
         }
     }
 
-    public static func show(_ apps: [ShelfApp], order: ShelfOrder, search: String = "", onlyMissing: Bool = false) -> [ShelfApp] {
+    public static func show(_ apps: [ShelfApp], order: ShelfOrder, search: String = "", filter: ShelfFilter = .all, pinned: Set<String> = [], hidden: Set<String> = []) -> [ShelfApp] {
         let words = search.trimmingCharacters(in: .whitespaces)
         return apps.filter { app in
-            (!onlyMissing || app.installed == nil)
+            let fits: Bool
+            switch filter {
+            case .all: fits = !hidden.contains(app.id)
+            case .updates: fits = app.hasUpdate && !hidden.contains(app.id)
+            case .missing: fits = app.installed == nil && !hidden.contains(app.id)
+            case .pinned: fits = pinned.contains(app.id)
+            case .hidden: fits = hidden.contains(app.id)
+            }
+            return fits
                 && (words.isEmpty || app.newest.name.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) != nil
                     || app.id.range(of: words, options: .caseInsensitive) != nil)
         }.sorted { a, b in
+            if pinned.contains(a.id) != pinned.contains(b.id) { return pinned.contains(a.id) }
             let byName = a.newest.name.lowercased() == b.newest.name.lowercased() ? a.id < b.id : a.newest.name.lowercased() < b.newest.name.lowercased()
             switch order {
             case .name: return byName
             case .newest: return a.newest.added == b.newest.added ? byName : (a.newest.added ?? .distantPast) > (b.newest.added ?? .distantPast)
+            case .installed: return a.installed?.date == b.installed?.date ? byName : (a.installed?.date ?? .distantPast) > (b.installed?.date ?? .distantPast)
             case .size: return a.newest.bytes == b.newest.bytes ? byName : a.newest.bytes > b.newest.bytes
             }
         }
     }
+
+    /// Older uploads of apps that have a newer one.
+    public static func leftovers(_ apps: [ShelfApp]) -> [Build] { apps.flatMap(\.older) }
 }

@@ -1,0 +1,47 @@
+import LocalAuthentication
+import SwiftUI
+
+/// Asks for Face ID when the lock is on, and hides the library in the app switcher.
+struct Locked<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    @AppStorage("lock") private var lock = false
+    @Environment(\.scenePhase) private var phase
+    @State private var open = false
+    @State private var asking = false
+
+    var body: some View {
+        ZStack {
+            content()
+            if lock && (!open || phase == .background) {
+                VStack(spacing: 20) {
+                    Image(systemName: "lock.fill").font(.largeTitle).foregroundColor(Look.soft)
+                    Text("App Shelf is locked").font(.title3.weight(.semibold))
+                    Button("Unlock", action: ask).buttonStyle(Pill())
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Look.night.ignoresSafeArea())
+            }
+        }
+        .onAppear { if lock { ask() } }
+        .onChange(of: lock) { if $0 { open = true } }
+        .onChange(of: phase) { p in
+            if p == .background { open = false }
+            if p == .active, lock, !open { ask() }
+        }
+    }
+
+    private func ask() {
+        guard !asking else { return }
+        asking = true
+        Task { @MainActor in
+            open = await Self.check("Open your app library")
+            asking = false
+        }
+    }
+
+    static func check(_ why: String) async -> Bool {
+        let c = LAContext()
+        // With no passcode on the phone there is nothing to ask for, so it can't lock you out.
+        guard c.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return true }
+        return (try? await c.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: why)) ?? false
+    }
+}

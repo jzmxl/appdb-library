@@ -6,7 +6,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
+    MARKETING_VERSION: "2.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGNING_ALLOWED: "NO"
 packages:
@@ -33,3 +33,18 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         ITSAppUsesNonExemptEncryption: false
+        NSFaceIDUsageDescription: Keeps your app library private when you turn on the lock.
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [uk.co.jzmxl.appshelf.check]
+        LSSupportsOpeningDocumentsInPlace: true
+        UIApplicationShortcutItems:
+          - { UIApplicationShortcutItemType: files, UIApplicationShortcutItemTitle: Install from Files, UIApplicationShortcutItemIconSymbolName: folder }
+          - { UIApplicationShortcutItemType: update, UIApplicationShortcutItemTitle: Update all, UIApplicationShortcutItemIconSymbolName: arrow.down.circle }
+          - { UIApplicationShortcutItemType: github, UIApplicationShortcutItemTitle: GitHub releases, UIApplicationShortcutItemIconSymbolName: shippingbox }
+        CFBundleDocumentTypes:
+          - { CFBundleTypeName: iPhone app, LSHandlerRank: Alternate, CFBundleTypeRole: Viewer, LSItemContentTypes: [com.apple.itunes.ipa] }
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.apple.itunes.ipa
+            UTTypeDescription: iPhone app
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification: { public.filename-extension: [ipa] }

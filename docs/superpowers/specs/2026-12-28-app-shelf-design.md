@@ -18,3 +18,13 @@
 **How an install works** (same steps as appdb.to itself): `install` with type `universal`, the IPA id and its ticket -> `get_status` with `since_uuid` until `ok` with `params.manifest_uri`, or `failed` -> open `itms-services://` -> keep asking until `params.is_installation_finished`.
 
 **"Installed" rule:** the newest of (this app's own record, appdb's installation history). An app can be marked as removed by hand.
+
+## Version 2 (29 December 2026)
+
+Asked for: install .ipa files from the phone's Files, and as many useful features as fit.
+
+- **Files:** pick or "Open in App Shelf" -> read name, icon, version and iOS needed on the phone -> `add_ipa` with a made-up 40-letter job -> `get_ipa_analyze_jobs` until finished -> normal install.
+- **Links:** appdb fetches the .ipa. **GitHub:** the phone downloads the release, then sends it like a file. App Shelf updates itself this way.
+- **Library:** update all, select, pin, hide, note, delete, older uploads, storage, activity, install options.
+- **App:** Face ID, notifications, colours, backup, Home Screen icon actions.
+- **Left out on purpose:** appdb's public catalogue, its game cheat option and its option to hide sideloading from apps. Widgets need a second signed part, which often breaks when appdb re-signs.

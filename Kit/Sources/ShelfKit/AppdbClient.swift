@@ -67,9 +67,9 @@ public struct AppdbClient: Sendable {
 
     public func phone() async throws -> LinkedPhone { LinkedPhone(try await ask("get_configuration")["data"]) }
 
-    public func install(_ build: Build) async throws -> StartedInstall {
+    public func install(_ build: Build, options: InstallOptions = InstallOptions()) async throws -> StartedInstall {
         guard let ticket = build.ticket else { throw AppdbError.refused(build.refusal ?? "appdb can't install this app.") }
-        let data = try await ask("install", ["type": "universal", "id": "\(build.id)", "installation_ticket": ticket, "as_ipa_file": "0"])["data"]
+        let data = try await ask("install", ["type": "universal", "id": "\(build.id)", "installation_ticket": ticket, "as_ipa_file": "0"].merging(options.fields) { a, _ in a })["data"]
         guard let uuid = data["command_uuid"].string else { throw AppdbError.unreadable }
         return StartedInstall(uuid: uuid, isPushed: data["installation_type"].string == "push", history: data["installation_history_uuid"].string)
     }
@@ -95,11 +95,17 @@ public struct AppdbClient: Sendable {
         return r
     }
 
-    func ask(_ action: String, _ fields: [String: String] = [:]) async throws -> Loose {
+    func ask(_ action: String, _ fields: [String: String] = [:], wait: TimeInterval = 30) async throws -> Loose {
         let data: Data, code: Int
-        do { (data, code) = try await transport(request(action, fields)) }
+        var sending = request(action, fields)
+        sending.timeoutInterval = wait
+        do { (data, code) = try await transport(sending) }
         catch is CancellationError { throw CancellationError() }
         catch { if Task.isCancelled { throw CancellationError() }; throw AppdbError.offline }
+        return try read(data, code)
+    }
+
+    func read(_ data: Data, _ code: Int) throws -> Loose {
         guard let reply = try? JSONDecoder().decode(Loose.self, from: data), case .object = reply else {
             throw code >= 500 ? AppdbError.offline : AppdbError.unreadable
         }

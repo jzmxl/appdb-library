@@ -47,15 +47,18 @@ public struct PastInstall: Equatable, Sendable {
     public var name: String
     public var version: String
     public var date: Date
+    /// Why it failed, if it did.
+    public var error: String?
 
-    public init(uuid: String = "", buildID: Int, name: String, version: String, date: Date) {
-        self.uuid = uuid; self.buildID = buildID; self.name = name; self.version = version; self.date = date
+    public init(uuid: String = "", buildID: Int, name: String, version: String, date: Date, error: String? = nil) {
+        self.uuid = uuid; self.buildID = buildID; self.name = name; self.version = version; self.date = date; self.error = error
     }
 
     init?(_ j: Loose) {
-        guard let when = j["queued_at"].date, j["error"].string == nil else { return nil }
+        guard let when = j["queued_at"].date else { return nil }
         let o = j["object"]
         uuid = j["uuid"].string ?? ""; buildID = o["id"].int ?? 0; name = o["name"].string ?? ""; version = o["version"].string ?? ""; date = when
+        error = j["error"].string.map(plainWords)
     }
 }
 
@@ -66,9 +69,14 @@ public struct LinkedPhone: Equatable, Sendable {
     public var email: String?
     public var method: String?
     public var notices: [String]
+    /// When appdb PLUS runs out, how many free installs are left without it, and anything wrong with the certificate.
+    public var plusUntil: Date?
+    public var freeInstallsLeft: Int?
+    public var certificateProblem: String?
 
-    public init(model: String?, email: String?, method: String?, notices: [String] = []) {
+    public init(model: String?, email: String?, method: String?, notices: [String] = [], plusUntil: Date? = nil, freeInstallsLeft: Int? = nil, certificateProblem: String? = nil) {
         self.model = model; self.email = email; self.method = method; self.notices = notices
+        self.plusUntil = plusUntil; self.freeInstallsLeft = freeInstallsLeft; self.certificateProblem = certificateProblem
     }
 
     init(_ j: Loose) {
@@ -82,6 +90,10 @@ public struct LinkedPhone: Equatable, Sendable {
         case "free_dev_account": method = "Your free Apple account"
         default: method = nil
         }
+        method = j["signing_with"].string.map(plainWords) ?? method
+        plusUntil = j["plus_till"].date
+        freeInstallsLeft = j["free_signs_left"].int
+        certificateProblem = (j["p12_validation_error"].string ?? j["provision_validation_error"].string).map(plainWords)
         notices = j["important_messages"].items.compactMap { $0["message"].string.map(plainWords) }.filter { !$0.isEmpty }
     }
 }

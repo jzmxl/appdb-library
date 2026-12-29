@@ -1,7 +1,7 @@
 import Foundation
 
 public enum InstallStage: Equatable, Sendable {
-    case asking, signing(history: String?)
+    case asking, signing(StartedInstall)
     /// iOS is showing, or can show, its own prompt.
     case ready(prompt: URL)
     case pushed
@@ -23,12 +23,12 @@ public struct Installer: Sendable {
     }
 
     /// Reports each new stage. Ends after `.done` or `.failed`, or quietly at `.ready` if iOS never reports back.
-    public func run(_ build: Build, report: @Sendable (InstallStage) async -> Void) async throws {
+    public func run(_ build: Build, options: InstallOptions = InstallOptions(), report: @Sendable (InstallStage) async -> Void) async throws {
         await report(.asking)
         let started: StartedInstall
-        do { started = try await client.install(build) }
+        do { started = try await client.install(build, options: options) }
         catch let e as AppdbError { return await report(.failed(e.localizedDescription)) }
-        await report(.signing(history: started.history))
+        await report(.signing(started))
 
         var ready = false, lost = 0, tries = 0
         while tries < (ready ? finishTries : signingTries) {

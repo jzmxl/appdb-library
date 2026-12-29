@@ -92,7 +92,7 @@ final class ShelfKitTests: XCTestCase {
             ok(#"[{"uuid":"U","status":"ok","params":"{\"manifest_uri\":\"https:\\/\\/m.to\\/a?x=1&y=2\"}"}]"#),
             ok(#"[{"uuid":"U","status":"ok","params":{"manifest_uri":"https://m.to/a","is_installation_finished":1}}]"#)]])
         let s = try await run(fake)
-        XCTAssertEqual(s, [.asking, .signing(history: "H"), .ready(prompt: URL(string: "itms-services://?action=download-manifest&url=https%3A%2F%2Fm.to%2Fa%3Fx%3D1%26y%3D2")!), .done])
+        XCTAssertEqual(s, [.asking, .signing(StartedInstall(uuid: "U", isPushed: false, history: "H")), .ready(prompt: URL(string: "itms-services://?action=download-manifest&url=https%3A%2F%2Fm.to%2Fa%3Fx%3D1%26y%3D2")!), .done])
         let body = await fake.at(0).1
         XCTAssertTrue(body.contains("id=7") && body.contains("installation_ticket=T") && body.contains("type=universal"))
     }
@@ -144,13 +144,14 @@ final class ShelfKitTests: XCTestCase {
     }
     func testShowing() {
         let s = Shelf.arrange([build(1, "1", 0, "a", "Beta"), build(2, "1", 5, "b", "alpha"), build(3, "1", 1, "c", "Café")], history: [PastInstall(buildID: 1, name: "Beta", version: "1", date: now + day)], own: [:])
-        func ids(_ o: ShelfOrder, _ q: String = "", _ m: Bool = false) -> [String] { Shelf.show(s, order: o, search: q, onlyMissing: m).map(\.id) }
+        func ids(_ o: ShelfOrder, _ q: String = "", _ m: Bool = false) -> [String] { Shelf.show(s, order: o, search: q, filter: m ? .missing : .all).map(\.id) }
         XCTAssertEqual(ids(.newest), ["b", "c", "a"]); XCTAssertEqual(ids(.name), ["b", "a", "c"]); XCTAssertEqual(ids(.size), ["c", "b", "a"])
         XCTAssertEqual(ids(.name, " cafe "), ["c"]); XCTAssertEqual(ids(.name, "", true), ["b", "c"])
     }
     func testFailedHistoryIsNotAnInstall() async throws {
         let h = try await FakeAppdb(["get_installation_history": [ok(#"[{"uuid":"1","queued_at":"1798400000","error":"bad","object":{"id":1,"name":"G","version":"1"}},{"uuid":"2","queued_at":1798400000,"error":null,"object":{"id":"2","name":"G","version":"1"}}]"#)]]).client.history()
-        XCTAssertEqual(h, [PastInstall(uuid: "2", buildID: 2, name: "G", version: "1", date: now)])
+        XCTAssertEqual(h, [PastInstall(uuid: "1", buildID: 1, name: "G", version: "1", date: now, error: "bad"), PastInstall(uuid: "2", buildID: 2, name: "G", version: "1", date: now)])
+        XCTAssertNil(Shelf.arrange([build(1, "1", -2, "g", "G")], history: [h[0]], own: [:])[0].installed)
     }
     func testPhone() async throws {
         let p = try await FakeAppdb(["get_configuration": [ok(#"{"nice_idevice_model":"iPhone","email":"a@b.c","app_installation_method":"certificate","p12_password":"secret","important_messages":[{"message":"<p>Hi<\/p>"}]}"#)]]).client.phone()

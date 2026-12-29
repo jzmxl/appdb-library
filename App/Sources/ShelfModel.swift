@@ -1,54 +1,62 @@
 import ShelfKit
 import SwiftUI
 
-/// Talks to appdb without saving anything to disk, and never follows a redirect, so the login only ever goes to appdb.
-final class Line: NSObject, URLSessionTaskDelegate {
-    static let shared = Line()
-    private lazy var session: URLSession = {
-        let c = URLSessionConfiguration.ephemeral
-        c.urlCache = nil
-        c.httpCookieStorage = nil
-        return URLSession(configuration: c, delegate: self, delegateQueue: nil)
-    }()
-    func urlSession(_ s: URLSession, task: URLSessionTask, willPerformHTTPRedirection r: HTTPURLResponse, newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
-    func send(_ request: URLRequest) async throws -> (Data, Int) {
-        let (data, reply) = try await session.data(for: request)
-        return (data, (reply as? HTTPURLResponse)?.statusCode ?? 0)
-    }
-}
-
 struct Running: Equatable {
     var build: Build
     var stage: InstallStage
-    var history: String?
+    var started: StartedInstall?
 }
 
 @MainActor final class ShelfModel: ObservableObject {
-    @Published private(set) var signedIn = false
-    @Published private(set) var apps: [ShelfApp] = []
-    @Published private(set) var loaded = false
-    @Published private(set) var loading = false
+    // Library
+    @Published var signedIn = false
+    @Published var apps: [ShelfApp] = []
+    @Published var loaded = false
+    @Published var loading = false
     /// Why the last refresh didn't work.
-    @Published private(set) var problem: String?
+    @Published var problem: String?
     @Published var signInNote: String?
-    @Published private(set) var phone: LinkedPhone?
-    @Published private(set) var running: Running?
-    @Published private(set) var queue: [Build] = []
+    /// Something to tell you in a pop-up.
+    @Published var note: String?
+    // Account
+    @Published var phone: LinkedPhone?
+    @Published var usage: Usage?
+    @Published var active: [ActiveApp] = []
+    // Installing
+    @Published var running: Running?
+    @Published var queue: [Build] = []
+    // Adding
+    @Published var review: [Candidate] = []
+    @Published var uploads: [Upload] = []
+    @Published var reading = false
+    // Yours
+    @Published var extras = Extras() { didSet { if live, extras != oldValue { UserDefaults.standard.set(try? JSONEncoder().encode(extras), forKey: "extras") } } }
+    /// App Shelf's own releases.
+    @Published var me = Source(repo: "jzmxl/appdb-library")
+    @Published var checkingSources = false
+    @Published var sourceProblems: [String: String] = [:]
 
-    private var client: AppdbClient
+    var client: AppdbClient
+    var history: [PastInstall] = [], builds: [Build] = []
+    var sending: Task<Void, Never>?
+    let live: Bool
+    let upload: @Sendable (URLRequest, URL, @escaping @Sendable (Double) -> Void) async throws -> (Data, Int)
     private let transport: AppdbClient.Transport
-    private let live: Bool
-    private var builds: [Build] = [], history: [PastInstall] = [], loadedAt = Date.distantPast
+    private var loadedAt = Date.distantPast
     private var own: [String: InstallRecord] = [:], ignoring: Set<String> = []
     private var job: Task<Void, Never>?
 
-    init(live: Bool = true, transport: @escaping AppdbClient.Transport = { try await Line.shared.send($0) }) {
-        self.live = live; self.transport = transport
+    init(live: Bool = true, transport: @escaping AppdbClient.Transport = { try await Line.shared.send($0) },
+         upload: @escaping @Sendable (URLRequest, URL, @escaping @Sendable (Double) -> Void) async throws -> (Data, Int) = { try await Line.shared.upload($0, $1, $2) }) {
+        self.live = live; self.transport = transport; self.upload = upload
         client = AppdbClient(token: live ? Keychain.read() : nil, transport: transport)
         signedIn = client.token != nil
+        Inbox.empty()
         if live {
             let d = UserDefaults.standard
-            own = d.data(forKey: "own").flatMap { try? JSONDecoder().decode([String: InstallRecord].self, from: $0) } ?? [:]
+            func saved<T: Decodable>(_ key: String) -> T? { d.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
+            own = saved("own") ?? [:]
+            extras = saved("extras") ?? Extras()
             ignoring = Set(d.stringArray(forKey: "ignoring") ?? [])
         }
     }
@@ -59,18 +67,19 @@ struct Running: Equatable {
         signInNote = nil
         do {
             let token = try await AppdbClient.signIn(code: tidyCode(raw), transport: transport)
-            Keychain.write(token)
+            if live { Keychain.write(token) }
             client.token = token
             signedIn = true
             await refresh()
         } catch { signInNote = error.localizedDescription }
     }
 
+    /// Pins, notes and GitHub repos are yours, so they stay for next time.
     func signOut(because note: String? = nil) {
-        job?.cancel(); job = nil
-        Keychain.write(nil)
+        job?.cancel(); job = nil; sending?.cancel(); sending = nil
+        if live { Keychain.write(nil) }
         client.token = nil
-        signedIn = false; signInNote = note; loaded = false; problem = nil; phone = nil; running = nil; queue = []
+        signedIn = false; signInNote = note; loaded = false; problem = nil; phone = nil; usage = nil; active = []; running = nil; queue = []; uploads = []; review = []
         apps = []; builds = []; history = []; own = [:]; ignoring = []; loadedAt = .distantPast
         save()
     }
@@ -97,11 +106,21 @@ struct Running: Equatable {
         } catch { problem = error.localizedDescription }
     }
 
-    func loadPhone() async {
-        if let p = try? await client.phone() { phone = p }
+    /// Waits for a refresh that is already running, then does its own, so the answer is never an old one.
+    func refreshAnew() async {
+        while loading, !Task.isCancelled { try? await Task.sleep(nanoseconds: 200_000_000) }
+        await refresh()
     }
 
-    private func arrange() { apps = Shelf.arrange(builds, history: history, own: own, ignoring: ignoring) }
+    func loadAccount() async {
+        guard live else { return }
+        async let p = try? client.phone(); async let u = try? client.usage(); async let a = try? client.active()
+        if let p = await p { phone = p; Alerts.remind(plusUntil: p.plusUntil) }
+        if let u = await u { usage = u }
+        if let a = await a { active = a }
+    }
+
+    func arrange() { apps = Shelf.arrange(builds, history: history, own: own, ignoring: ignoring) }
 
     private func save() {
         guard live else { return }
@@ -110,11 +129,44 @@ struct Running: Equatable {
     }
 
     private func record(_ build: Build, removed: Bool = false) {
-        own[build.bundleID.isEmpty ? "id-\(build.id)" : build.bundleID] = InstallRecord(buildID: build.id, version: build.version, date: .now, removed: removed)
+        own[Self.key(build)] = InstallRecord(buildID: build.id, version: build.version, date: .now, removed: removed)
         save(); arrange()
     }
+    static func key(_ b: Build) -> String { b.bundleID.isEmpty ? "id-\(b.id)" : b.bundleID }
 
-    func markRemoved(_ app: ShelfApp) { record(app.newest, removed: true) }
+    /// You deleted it from the phone. appdb is told too, which frees its slot on a free account.
+    func markRemoved(_ app: ShelfApp) {
+        record(app.newest, removed: true)
+        guard live else { return }
+        Task {
+            let there = (try? await client.active()) ?? []
+            try? await client.markDeleted(there.filter { $0.bundleID == app.id })
+        }
+    }
+
+    func free(_ app: ActiveApp) async {
+        do { try await client.markDeleted([app]); active.removeAll { $0.id == app.id } } catch { note = error.localizedDescription }
+        if let mine = apps.first(where: { $0.id == app.bundleID }) { record(mine.newest, removed: true) }
+    }
+
+    func delete(_ gone: [Build]) async {
+        var failed: String?
+        for b in gone where !isBusy(b) {
+            do { if live { try await client.delete(b) }; builds.removeAll { $0.id == b.id } } catch { failed = "Couldn't delete \(b.name). \(error.localizedDescription)" }
+        }
+        arrange()
+        if let failed { note = failed }
+        if live { await refresh(); usage = (try? await client.usage()) ?? usage }
+    }
+
+    func clearStuck() async {
+        do { try await client.clearQueue(); note = "Done. Anything stuck at appdb has been cleared." } catch { note = error.localizedDescription }
+    }
+
+    // MARK: Yours
+
+    func pin(_ id: String) { if extras.pinned.remove(id) == nil { extras.pinned.insert(id) } }
+    func hide(_ id: String) { if extras.hidden.remove(id) == nil { extras.hidden.insert(id) } }
 
     // MARK: Installing, one at a time
 
@@ -141,12 +193,12 @@ struct Running: Equatable {
         if Date.now.timeIntervalSince(loadedAt) > 240 { await refresh() }
         guard signedIn, !Task.isCancelled else { return }
         let build = builds.first { $0.id == wanted.id } ?? wanted
-        try? await Installer(client: client).run(build) { [weak self] stage in await self?.reached(stage, build) }
+        try? await Installer(client: client).run(build, options: extras.options[Self.key(build)] ?? InstallOptions()) { [weak self] stage in await self?.reached(stage, build) }
     }
 
     private func reached(_ stage: InstallStage, _ build: Build) {
         guard !Task.isCancelled, running?.build.id == build.id else { return }
-        if case .signing(let line) = stage { running?.history = line }
+        if case .signing(let started) = stage { running?.started = started }
         running?.build = build
         running?.stage = stage
         switch stage {
@@ -172,7 +224,10 @@ struct Running: Equatable {
 
     /// Stops the current install, or clears a finished one, and moves on.
     func dismiss() {
-        if running?.stage.isOver == false { leaveOut() }
+        if running?.stage.isOver == false {
+            leaveOut()
+            if case .signing = running?.stage, let uuid = running?.started?.uuid { let c = client; Task { try? await c.cancel(uuid) } }
+        }
         next()
     }
 
@@ -184,7 +239,7 @@ struct Running: Equatable {
 
     /// appdb's history lists an install as soon as it is asked for. This one didn't happen.
     private func leaveOut() {
-        guard let line = running?.history else { return }
+        guard let line = running?.started?.history else { return }
         ignoring.insert(line); save(); arrange()
     }
 
@@ -195,5 +250,4 @@ struct Running: Equatable {
         self.builds = builds; self.history = history; self.running = running; self.queue = queue; self.problem = problem; self.phone = phone
         arrange()
     }
-    var isPosed: Bool { !live }
 }

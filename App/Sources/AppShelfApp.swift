@@ -1,7 +1,11 @@
+import BackgroundTasks
 import SwiftUI
 
 @main struct AppShelfApp: App {
+    @UIApplicationDelegateAdaptor private var hooks: Hooks
     @StateObject private var model: ShelfModel
+    @AppStorage("accent") private var accent = Accent.mint
+    @Environment(\.scenePhase) private var phase
     private let picture: String?
 
     init() {
@@ -13,12 +17,36 @@ import SwiftUI
 
     var body: some Scene {
         WindowGroup {
-            Group {
+            Locked {
                 if model.signedIn { LibraryView(picture: picture) } else { SignInView() }
             }
             .environmentObject(model)
+            .environment(\.accent, (picture == "accent" ? Accent.violet : accent).color)
             .preferredColorScheme(.dark)
-            .tint(Look.mint)
+            .tint((picture == "accent" ? Accent.violet : accent).color)
+            .onOpenURL { url in Task { await model.pick([url]) } }
+        }
+        .onChange(of: phase) { if $0 == .background, picture == nil { Alerts.scheduleCheck() } }
+        .backgroundTask(.appRefresh(Alerts.task)) { await model.checkInBackground() }
+    }
+}
+
+/// Catches the actions you get from holding the Home Screen icon.
+final class Hooks: NSObject, UIApplicationDelegate {
+    static var waiting: String?
+    static let arrived = Notification.Name("shortcut")
+
+    func application(_ a: UIApplication, configurationForConnecting s: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if let item = options.shortcutItem { Self.waiting = item.type }
+        let c = UISceneConfiguration(name: nil, sessionRole: s.role)
+        c.delegateClass = Scene.self
+        return c
+    }
+    final class Scene: NSObject, UIWindowSceneDelegate {
+        func windowScene(_ w: UIWindowScene, performActionFor item: UIApplicationShortcutItem) async -> Bool {
+            Hooks.waiting = item.type
+            NotificationCenter.default.post(name: Hooks.arrived, object: nil)
+            return true
         }
     }
 }

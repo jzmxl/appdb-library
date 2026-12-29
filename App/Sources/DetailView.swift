@@ -5,6 +5,9 @@ struct DetailView: View {
     var id: String
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.dismiss) private var close
+    @Environment(\.accent) private var accent
+    @State private var options = false
+    @State private var going: [Build] = []
 
     var body: some View {
         if let app = model.apps.first(where: { $0.id == id }) { page(app) } else { Color.clear.onAppear { close() } }
@@ -18,12 +21,19 @@ struct DetailView: View {
                     Icon(build: b, side: 84)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(b.name).font(.title2.weight(.bold)).lineLimit(2)
-                        Text(state(app)).font(.subheadline).foregroundColor(app.hasUpdate ? Look.mint : Look.soft)
+                        Text(state(app)).font(.subheadline).foregroundColor(app.hasUpdate ? accent : Look.soft)
                     }
                 }
                 if let why = b.refusal { Label(why, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundColor(Look.coral) }
                 Button(model.isBusy(b) ? "Installing" : app.hasUpdate ? "Update" : app.installed == nil ? "Install" : "Reinstall") { model.install(b); close() }
                     .buttonStyle(Wide()).disabled(b.ticket == nil || model.isBusy(b))
+                HStack(spacing: 10) {
+                    small("Options", model.extras.options[app.id] == nil ? "slider.horizontal.3" : "slider.horizontal.below.square.filled.and.square") { options = true }
+                    small(model.extras.pinned.contains(id) ? "Unpin" : "Pin", model.extras.pinned.contains(id) ? "pin.slash" : "pin") { model.pin(id) }
+                    small(model.extras.hidden.contains(id) ? "Show" : "Hide", model.extras.hidden.contains(id) ? "eye" : "eye.slash") { model.hide(id) }
+                    small("Delete", "trash") { going = app.builds }
+                }
+                if let o = model.extras.options[app.id] { Text("Installs with your options" + (o.copyID.isEmpty ? "" : ", as copy \(o.copyID)") + ".").font(.footnote).foregroundColor(accent) }
 
                 VStack(spacing: 0) {
                     fact("Version", b.version)
@@ -33,6 +43,11 @@ struct DetailView: View {
                     fact("App ID", b.bundleID, last: true)
                 }
                 .padding(.horizontal, 16).background(Look.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Note").font(.headline)
+                    TextField("Only you see this", text: Binding { model.extras.notes[id] ?? "" } set: { model.extras.notes[id] = $0.isEmpty ? nil : $0 }, axis: .vertical).lineLimit(1...5).padding(14).panel()
+                }
 
                 if !app.older.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -45,13 +60,14 @@ struct DetailView: View {
                                 }
                                 Spacer()
                                 Button("Install") { model.install(o); close() }.buttonStyle(Pill(quiet: true)).disabled(o.ticket == nil || model.isBusy(o)).accessibilityLabel("Install version \(o.version)")
+                                Button { going = [o] } label: { Image(systemName: "trash").frame(width: 40, height: 44) }.foregroundColor(Look.soft).accessibilityLabel("Delete version \(o.version)")
                             }
                         }
                     }
                 }
                 if app.installed != nil {
                     VStack(alignment: .leading, spacing: 4) {
-                        Button("I've deleted this app") { model.markRemoved(app) }.font(.subheadline).frame(minHeight: 44)
+                        Button("I've deleted this from my iPhone") { model.markRemoved(app) }.font(.subheadline).frame(minHeight: 44)
                         Text("iPhone doesn't tell App Shelf when you delete something, so mark it here.").font(.footnote).foregroundColor(Look.soft)
                     }
                 }
@@ -59,7 +75,20 @@ struct DetailView: View {
             .padding(20).padding(.top, 14).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .background(Look.night.ignoresSafeArea())
+        .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $options) { OptionsView(app: app) }
+        .confirmationDialog(going.count > 1 ? "Delete \(b.name) and all \(going.count) uploads from appdb?" : "Delete \(b.name) \(going.first?.version ?? "") from appdb?", isPresented: Binding { !going.isEmpty } set: { if !$0 { going = [] } }, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { let g = going; Task { await model.delete(g) } }
+        } message: { Text("This can't be undone. The app on your iPhone isn't touched.") }
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+    }
+
+    private func small(_ name: String, _ image: String, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            VStack(spacing: 6) { Image(systemName: image).font(.body).frame(height: 20); Text(name).font(.caption).lineLimit(1).minimumScaleFactor(0.7) }
+                .frame(maxWidth: .infinity, minHeight: 58).panel().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func state(_ app: ShelfApp) -> String {
