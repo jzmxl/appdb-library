@@ -47,7 +47,7 @@ struct LibraryView: View {
             .refreshable { await Task { await model.refresh(); await model.checkSources() }.value }
             .safeAreaInset(edge: .bottom) { if let ticked { chosenBar(ticked) } }
         }
-        .sheet(item: $sheet, onDismiss: { model.dropReview() }) { s in
+        .sheet(item: $sheet, onDismiss: { if sheet == nil { model.dropReview() } }) { s in
             switch s {
             case .app(let id): DetailView(id: id)
             case .settings(let start): SettingsView(start: start)
@@ -67,11 +67,12 @@ struct LibraryView: View {
         .onReceive(NotificationCenter.default.publisher(for: Hooks.arrived)) { _ in shortcut() }
         .task {
             if !model.live { pose(); return }
+            if !model.review.isEmpty { sheet = .review }
             if !model.loaded { await model.refresh() }
             shortcut()
-            await model.checkSources()
+            await model.checkSources(ifOlderThan: 900)
         }
-        .onChange(of: phase) { if $0 == .active, model.loaded, model.running == nil, model.uploads.isEmpty, model.live { Task { await model.refresh() } } }
+        .onChange(of: phase) { if $0 == .active, model.loaded, model.running == nil, model.uploads.isEmpty, model.live { Task { await model.refresh(); await model.checkSources(ifOlderThan: 3600) } } }
     }
 
     // MARK: Bars

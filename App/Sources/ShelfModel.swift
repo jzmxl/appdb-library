@@ -39,6 +39,7 @@ struct Running: Equatable {
     var client: AppdbClient
     var history: [PastInstall] = [], builds: [Build] = []
     var sending: Task<Void, Never>?
+    var sourcesCheckedAt = Date.distantPast
     let live: Bool
     let upload: @Sendable (URLRequest, URL, @escaping @Sendable (Double) -> Void) async throws -> (Data, Int)
     private let transport: AppdbClient.Transport

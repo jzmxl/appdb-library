@@ -10,8 +10,8 @@ struct Locked<Content: View>: View {
     @State private var asking = false
 
     var body: some View {
-        ZStack {
-            content()
+        // The library is taken away rather than covered, because a cover would sit behind any open sheet.
+        Group {
             if lock && (!open || phase == .background) {
                 VStack(spacing: 20) {
                     Image(systemName: "lock.fill").font(.largeTitle).foregroundColor(Look.soft)
@@ -19,7 +19,7 @@ struct Locked<Content: View>: View {
                     Button("Unlock", action: ask).buttonStyle(Pill())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(Look.night.ignoresSafeArea())
-            }
+            } else { content() }
         }
         .onAppear { if lock { ask() } }
         .onChange(of: lock) { if $0 { open = true } }

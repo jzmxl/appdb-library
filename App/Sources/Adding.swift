@@ -175,9 +175,10 @@ extension ShelfModel {
         return try GitHub.newest(data, code)
     }
 
-    func checkSources() async {
-        guard live, !checkingSources else { return }
-        checkingSources = true
+    /// GitHub only allows 60 checks an hour, so the automatic ones are spaced out.
+    func checkSources(ifOlderThan age: TimeInterval = 0) async {
+        guard live, !checkingSources, Date.now.timeIntervalSince(sourcesCheckedAt) >= age else { return }
+        checkingSources = true; sourcesCheckedAt = .now
         defer { checkingSources = false }
         if let r = try? await latest(me.repo) { me.latest = r }
         for repo in extras.sources.map(\.repo) {
