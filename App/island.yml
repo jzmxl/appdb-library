@@ -1,0 +1,24 @@
+# The same app with the Dynamic Island part inside it. Built separately while we find out if appdb signs that part properly.
+include: project.yml
+settings:
+  base: { MARKETING_VERSION: "3.1.1" }
+targets:
+  AppShelf:
+    dependencies: [{ target: ProgressIsland }]
+    info: { properties: { NSSupportsLiveActivities: true } }
+  ProgressIsland:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources: [Island, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: uk.co.jzmxl.appshelf.progress
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: Island/Info.plist
+      properties:
+        CFBundleDisplayName: App Installer
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }

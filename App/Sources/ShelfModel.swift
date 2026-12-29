@@ -31,8 +31,9 @@ struct Running: Equatable {
     @Published var usage: Usage?
     @Published var active: [ActiveApp] = []
     // Installing
-    @Published var running: Running?
-    @Published var queue: [Build] = []
+    @Published var running: Running? { didSet { island() } }
+    @Published var queue: [Build] = [] { didSet { island() } }
+    var islandDue = false
     @Published var paused = false
     /// Every install timed on this phone. Used for statistics and time estimates.
     @Published var log: [LogEntry] = [] { didSet { guess = Guess(log); if live, log != oldValue { Self.saveLog(log) } } }
@@ -43,12 +44,12 @@ struct Running: Equatable {
     private var prompted = false
     // Adding
     @Published var review: [Candidate] = []
-    @Published var uploads: [Upload] = []
+    @Published var uploads: [Upload] = [] { didSet { island() } }
     @Published var reading = false
     /// .ipa files sitting in App Installer's own folder.
     @Published var inFolder: [URL] = []
     // Yours
-    @Published var extras = Extras() { didSet { if live, extras != oldValue { UserDefaults.standard.set(try? JSONEncoder().encode(extras), forKey: "extras") } } }
+    @Published var extras = Extras() { didSet { if live, extras != oldValue { Self.keep(extras, in: Self.extrasFile) } } }
     /// App Installer's own releases.
     @Published var me = Source(repo: "jzmxl/appdb-library")
     @Published var checkingSources = false
@@ -61,6 +62,8 @@ struct Running: Equatable {
     let live: Bool
     let upload: @Sendable (URLRequest, URL, @escaping @Sendable (Double) -> Void) async throws -> (Data, Int)
     private let transport: AppdbClient.Transport
+    /// For files that need no login. Swapped for a pretend one in practice runs.
+    var download: @Sendable (URL, URL, @escaping @Sendable (Double) -> Void) async throws -> Void = { try await Line.shared.download($0, to: $1, $2) }
     private var loadedAt = Date.distantPast
     private var own: [String: InstallRecord] = [:]
     private(set) var ignoring: Set<String> = []
@@ -73,11 +76,13 @@ struct Running: Equatable {
         signedIn = client.token != nil
         Inbox.empty()
         Folder.prepare()
+        Island.clear()
         if live {
             let d = UserDefaults.standard
             func saved<T: Decodable>(_ key: String) -> T? { d.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
             own = saved("own") ?? [:]
-            extras = saved("extras") ?? Extras()
+            // Icons made this too big for the settings store it used to live in.
+            extras = (try? JSONDecoder().decode(Extras.self, from: Data(contentsOf: Self.extrasFile))) ?? saved("extras") ?? Extras()
             ignoring = Set(d.stringArray(forKey: "ignoring") ?? [])
             log = (try? JSONDecoder().decode([LogEntry].self, from: Data(contentsOf: Self.logFile))) ?? []
             guess = Guess(log)
@@ -87,10 +92,12 @@ struct Running: Equatable {
     // MARK: Statistics
 
     private static let logFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("installs.json")
-    private static func saveLog(_ log: [LogEntry]) {
-        try? FileManager.default.createDirectory(at: logFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Array(log.suffix(2000))).write(to: logFile, options: .atomic)
+    private static let extrasFile = logFile.deletingLastPathComponent().appendingPathComponent("extras.json")
+    private static func keep<T: Encodable>(_ what: T, in file: URL) {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(what).write(to: file, options: .atomic)
     }
+    private static func saveLog(_ log: [LogEntry]) { keep(Array(log.suffix(2000)), in: logFile) }
     var deeds: [LogEntry] { Stats.deeds(history: longHistory ?? history, log: log, ignoring: ignoring) }
     func loadLongHistory() async { if live, let all = try? await client.longHistory() { longHistory = all } }
 
@@ -221,9 +228,18 @@ struct Running: Equatable {
 
     // MARK: Installing, one at a time
 
-    func isBusy(_ build: Build) -> Bool { (running?.build.id == build.id && running?.stage.isOver == false) || queue.contains { $0.id == build.id } }
+    func isBusy(_ build: Build) -> Bool { uploads.contains { !$0.isOver && $0.origin.library?.id == build.id } || (running?.build.id == build.id && running?.stage.isOver == false) || queue.contains { $0.id == build.id } }
 
+    /// An app you gave its own icon is changed first, unless this upload already has it.
     func install(_ build: Build) {
+        guard !isBusy(build) else { return }
+        guard extras.needsDressing(build) else { return installAsItIs(build) }
+        uploads.removeAll { $0.origin.library?.id == build.id }
+        uploads.append(Upload(name: build.name, info: IpaInfo(name: build.name, bundleID: build.bundleID, version: build.version, bytes: build.bytes, icon: extras.icons[build.bundleID]), origin: .library(build), installAfter: true))
+        startSending()
+    }
+
+    func installAsItIs(_ build: Build) {
         guard !isBusy(build) else { return }
         queue.append(build)
         if !paused, running == nil || running?.stage.isOver == true { next() }
@@ -299,7 +315,7 @@ struct Running: Equatable {
     private func tell(_ title: String, _ words: String) { if live, Alerts.on, UIApplication.shared.applicationState == .background { Alerts.say(title, words, id: "install") } }
 
     /// iOS can only ask you to install while the app is open.
-    func cameBack() { if !prompted { showPrompt() } }
+    func cameBack() { island(); if !prompted { showPrompt() } }
 
     func showPrompt() {
         guard live, case .ready(let prompt) = running?.stage else { return }
@@ -331,7 +347,9 @@ struct Running: Equatable {
 
     /// appdb's history lists an install as soon as it is asked for. This one didn't happen.
     private func leaveOut() {
-        guard let line = running?.started?.history else { return }
+        if let line = running?.started?.history { forget(line) }
+    }
+    func forget(_ line: String) {
         ignoring.insert(line); save(); arrange()
     }
 

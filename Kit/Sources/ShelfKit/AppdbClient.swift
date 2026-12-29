@@ -103,6 +103,39 @@ public struct AppdbClient: Sendable {
         return StartedInstall(uuid: uuid, isPushed: data["installation_type"].string == "push", history: data["installation_history_uuid"].string)
     }
 
+    /// Asks appdb for a signed copy of a library app as a file, instead of an install.
+    public func requestFile(_ build: Build) async throws -> StartedInstall {
+        guard let ticket = build.ticket else { throw AppdbError.refused(build.refusal ?? "appdb can't sign this app.") }
+        let data = try await ask("install", ["type": "universal", "id": "\(build.id)", "installation_ticket": ticket, "as_ipa_file": "1"])["data"]
+        guard let uuid = data["command_uuid"].string else { throw AppdbError.unreadable }
+        return StartedInstall(uuid: uuid, isPushed: false, history: data["installation_history_uuid"].string)
+    }
+
+    /// Waits for that copy to be signed, then says where it is. `open` fetches a plain web address, without the login.
+    public func fileLink(_ started: StartedInstall, open: @Sendable (URL) async throws -> Data, pause: @Sendable (Double) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }) async throws -> URL {
+        var lost = 0, after = 0
+        for _ in 0..<300 {
+            try await pause(2)
+            let commands: [Command]
+            do { commands = try await status(since: started.uuid); lost = 0 }
+            catch AppdbError.offline { lost += 1; if lost >= 60 { throw AppdbError.offline }; continue }
+            let mine = commands.filter { $0.uuid == started.uuid }, look = mine.isEmpty ? commands : mine
+            if let bad = look.first(where: { $0.status.contains("failed") }) { throw AppdbError.refused(bad.error ?? "appdb couldn't sign this app and didn't say why.") }
+            let ok = look.filter { $0.status == "ok" }
+            if let u = ok.compactMap(\.file).first { return u }
+            if let m = ok.compactMap(\.manifest).first, let d = try? await open(m), let u = Self.package(in: d) { return u }
+            if !ok.isEmpty { after += 1; if after > 5 { break } }
+        }
+        throw AppdbError.refused("appdb didn't give the file back.")
+    }
+
+    /// The .ipa's address inside the list iOS uses to install it.
+    static func package(in manifest: Data) -> URL? {
+        guard let p = try? PropertyListSerialization.propertyList(from: manifest, format: nil) as? [String: Any], let items = p["items"] as? [[String: Any]] else { return nil }
+        let assets = items.flatMap { $0["assets"] as? [[String: Any]] ?? [] }
+        return assets.first { $0["kind"] as? String == "software-package" }.flatMap { Loose.text($0["url"] as? String ?? "").webURL }
+    }
+
     public func status(since uuid: String) async throws -> [Command] {
         try await ask("get_status", ["since_uuid": uuid])["data"].items.map(Command.init)
     }

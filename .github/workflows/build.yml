@@ -27,6 +27,17 @@ jobs:
           cd ../out && zip -qry AppInstaller.ipa Payload && unzip -tq AppInstaller.ipa && rm -r Payload
       - uses: actions/upload-artifact@v4
         with: { name: ipa, path: out/AppInstaller.ipa, retention-days: 7 }
+      - name: Build the Dynamic Island test version
+        run: |
+          set -o pipefail
+          mkdir -p out/Payload && cd App && xcodegen --quiet --spec island.yml
+          xcodebuild -project AppShelf.xcodeproj -scheme AppShelf -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath dev2 CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD" | sort -u | head -60
+          cp -R dev2/Build/Products/Release-iphoneos/AppShelf.app ../out/Payload/
+          test -d ../out/Payload/AppShelf.app/PlugIns/ProgressIsland.appex
+          cd ../out && zip -qry AppInstaller-island-test.ipa Payload && unzip -tq AppInstaller-island-test.ipa && rm -r Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: island, path: out/AppInstaller-island-test.ipa, retention-days: 7 }
       - name: Engine tests on a Mac
         run: cd Kit && swift test 2>&1 | grep -E "error|Executed" | tail -5; exit ${PIPESTATUS[0]}
 
@@ -42,7 +53,7 @@ jobs:
           echo "ID=$ID" >> "$GITHUB_ENV"
           xcrun simctl boot "$ID"
           set -o pipefail
-          cd App && xcodegen --quiet
+          cd App && xcodegen --quiet --spec island.yml
           xcodebuild build-for-testing -project AppShelf.xcodeproj -scheme AppShelf -destination "id=$ID" -derivedDataPath sim 2>&1 | grep -E "error:|TEST BUILD" | sort -u
           xcrun simctl bootstatus "$ID" -b > /dev/null
       - name: Pictures
@@ -62,7 +73,30 @@ jobs:
       - name: Real file picker
         run: |
           set -o pipefail
-          cd App && xcodebuild test-without-building -project AppShelf.xcodeproj -scheme AppShelf -destination "id=$ID" -derivedDataPath sim 2>&1 | grep -E "error:|STEP|Test Case.*(passed|failed)" | tee ../out/picker.txt
+          cd App && xcodebuild test-without-building -project AppShelf.xcodeproj -scheme AppShelf -destination "id=$ID" -derivedDataPath sim -skip-testing:PickerTest/PickerTest/testNameAndIcon -skip-testing:PickerTest/PickerTest/testProgressInTheIsland -skip-testing:PickerTest/PickerTest/testNewIconOnTheHomeScreen 2>&1 | grep -E "error:|STEP|Test Case.*(passed|failed)" | tee ../out/picker.txt
+      - name: Give a real app a new icon and install it
+        run: |
+          mkdir -p /tmp/w/Payload /tmp/art && cp -R App/sim/Build/Products/Debug-iphonesimulator/AppShelf.app /tmp/w/Payload/ && cd /tmp/w
+          rm -rf Payload/AppShelf.app/PlugIns
+          plutil -replace CFBundleIdentifier -string uk.co.jzmxl.dressed Payload/AppShelf.app/Info.plist
+          plutil -replace CFBundleDisplayName -string Dressed Payload/AppShelf.app/Info.plist
+          zip -qry in.ipa Payload && rm -r Payload
+          python3 - <<'P'
+          import zlib,struct
+          for n in (120,152,167,180):
+              rows=b''.join(b'\0'+b''.join((b'\xff\xc0\x20' if (x-n/2)**2+(y-n/2)**2<(n/3)**2 else b'\x10\x60\x40') for x in range(n)) for y in range(n))
+              c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
+              open(f'/tmp/art/{n}.png','wb').write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',n,n,8,2,0,0,0))+c(b'IDAT',zlib.compress(rows))+c(b'IEND',b''))
+          P
+          (cd "$GITHUB_WORKSPACE/Kit" && DRESS_IN=/tmp/w/in.ipa DRESS_OUT=/tmp/w/out.ipa DRESS_ART=/tmp/art swift test --filter testRealApp 2>&1 | tail -3)
+          unzip -q out.ipa && codesign --force --deep -s - Payload/AppShelf.app && xcrun simctl install "$ID" Payload/AppShelf.app
+      - name: Name and icon, Dynamic Island
+        run: |
+          set -o pipefail
+          (n=10; while true; do xcrun simctl io "$ID" screenshot "out/ui$n.png" 2> /dev/null; sips -Z 1100 "out/ui$n.png" > /dev/null; n=$((n+1)); sleep 2; done) &
+          LOOP=$!
+          cd App && xcodebuild test-without-building -project AppShelf.xcodeproj -scheme AppShelf -destination "id=$ID" -derivedDataPath sim -only-testing:PickerTest/PickerTest/testNameAndIcon -only-testing:PickerTest/PickerTest/testProgressInTheIsland -only-testing:PickerTest/PickerTest/testNewIconOnTheHomeScreen 2>&1 | grep -E "error:|STEP|Test Case.*(passed|failed)" | tee -a ../out/picker.txt; R=$?
+          kill $LOOP; exit $R
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: pictures, path: "out/*", retention-days: 7 }
@@ -75,5 +109,5 @@ jobs:
         with: { name: ipa }
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          printf '%s\n' "- New name and icon" "- Live progress for every step, with time left" "- Statistics and spreadsheet export" "- Collections, queue order and pause" "- Automatic clean-up and automatic retry" "- Opens .zip files with an .ipa inside" "- Siri and Shortcuts" > notes.md
-          gh release create "v3.0-${{ github.run_number }}" AppInstaller.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "App Installer 3.0 (${{ github.run_number }})" --notes-file notes.md
+          printf '%s\n' "- Name and icon: rename an app, or give it a new icon from Photos, Files or a colour and symbol" "- Your names and icons are used again for every update" > notes.md
+          gh release create "v3.1-${{ github.run_number }}" AppInstaller.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "App Installer 3.1 (${{ github.run_number }})" --notes-file notes.md

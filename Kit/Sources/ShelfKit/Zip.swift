@@ -5,20 +5,22 @@ import Compression
 
 /// Reads what is in a zip without unpacking all of it.
 final class Zip {
-    struct Entry { var name: String, method: Int, sum: Int, packed: Int, full: Int, offset: Int }
+    struct Entry { var name: String, method: Int, sum: Int, packed: Int, full: Int, offset: Int, raw: [UInt8] = [], record: [UInt8] = [] }
     let entries: [Entry]
     let size: Int
+    /// Where the list of contents starts, which is where the files themselves end.
+    let listStart: Int
     private let file: FileHandle
 
     init(_ url: URL) throws {
         file = try FileHandle(forReadingFrom: url)
         size = Int(try file.seekToEnd())
-        entries = try Self.list(file, size)
+        (entries, listStart) = try Self.list(file, size)
     }
     deinit { try? file.close() }
 
     /// Where an entry's own bytes start.
-    private func start(_ e: Entry) throws -> Int {
+    func start(_ e: Entry) throws -> Int {
         guard e.offset + 30 <= size else { throw BadZip() }
         let head = try Self.bytes(file, e.offset, 30)
         guard Self.n(head, 0, 4) == 0x0403_4b50 else { throw BadZip() }
@@ -96,7 +98,8 @@ final class Zip {
     }
 
     private static let table: [UInt32] = (0..<256).map { i in (0..<8).reduce(UInt32(i)) { c, _ in c & 1 == 1 ? 0xedb8_8320 ^ (c >> 1) : c >> 1 } }
-    private static func checksum(_ b: [UInt8]) -> UInt32 { ~b.reduce(0xffff_ffff) { table[Int(($0 ^ UInt32($1)) & 0xff)] ^ ($0 >> 8) } }
+    func slice(_ at: Int, _ count: Int) throws -> [UInt8] { try Self.bytes(file, at, count) }
+    static func checksum(_ b: [UInt8]) -> UInt32 { ~b.reduce(0xffff_ffff) { table[Int(($0 ^ UInt32($1)) & 0xff)] ^ ($0 >> 8) } }
 
     private static func bytes(_ f: FileHandle, _ at: Int, _ count: Int) throws -> [UInt8] {
         guard at >= 0, count >= 0 else { throw BadZip() }
@@ -107,7 +110,7 @@ final class Zip {
     }
     private static func n(_ b: [UInt8], _ at: Int, _ size: Int) -> Int { (0..<size).reduce(0) { $0 | Int(b[at + $1]) << (8 * $1) } }
 
-    private static func list(_ f: FileHandle, _ size: Int) throws -> [Entry] {
+    private static func list(_ f: FileHandle, _ size: Int) throws -> ([Entry], Int) {
         let tail = min(size, 65_557)
         guard tail >= 22 else { throw BadZip() }
         let end = try bytes(f, size - tail, tail)
@@ -124,8 +127,9 @@ final class Zip {
         var found: [Entry] = [], p = 0
         while p + 46 <= all.count, n(all, p, 4) == 0x0201_4b50 {
             let nameLength = n(all, p + 28, 2), extra = n(all, p + 30, 2), note = n(all, p + 32, 2)
-            guard p + 46 + nameLength + extra <= all.count else { throw BadZip() }
+            guard p + 46 + nameLength + extra + note <= all.count else { throw BadZip() }
             var e = Entry(name: String(decoding: all[(p + 46)..<(p + 46 + nameLength)], as: UTF8.self), method: n(all, p + 10, 2), sum: n(all, p + 16, 4), packed: n(all, p + 20, 4), full: n(all, p + 24, 4), offset: n(all, p + 42, 4))
+            e.raw = Array(all[(p + 46)..<(p + 46 + nameLength)]); e.record = Array(all[p..<(p + 46 + nameLength + extra + note)])
             var x = p + 46 + nameLength
             let stop = x + extra
             while x + 4 <= stop {
@@ -140,6 +144,6 @@ final class Zip {
             found.append(e)
             p += 46 + nameLength + extra + note
         }
-        return found
+        return (found, start)
     }
 }

@@ -79,7 +79,7 @@ struct JourneyCard<Buttons: View>: View {
 
     private func title(_ k: StepKind, done: Bool) -> String {
         switch k {
-        case .download: return done ? "Downloaded from GitHub" : "Downloading from GitHub"
+        case .download: return done ? "Downloaded" : "Downloading"
         case .upload: return done ? "Uploaded" : "Uploading"
         case .check: return done ? "Checked by appdb" : "appdb checks it"
         case .sign: return done ? "Signed" : "Signing"
@@ -122,11 +122,23 @@ struct UploadCard: View {
     var upload: Upload
     @EnvironmentObject private var model: ShelfModel
     private var failure: String? { if case .failed(let why) = upload.phase { return why }; return nil }
-    private var words: String? { if let r = upload.retrying { return r }; if case .checking(let w) = upload.phase { return w }; return nil }
+    private var lent: Build? { if case .library(let b) = upload.origin { return b }; return nil }
+    private var words: String? {
+        if let r = upload.retrying { return r }
+        if lent != nil, upload.phase == .fetching(0) { return "appdb signs a copy to send back, so its icon can be changed." }
+        if case .checking(let w) = upload.phase { return w }
+        return nil
+    }
 
     var body: some View {
         JourneyCard(name: upload.name, info: upload.info ?? IpaInfo(name: upload.name, bundleID: "", version: ""), track: upload.track, words: words, failure: failure, closeName: upload.isOver ? "Close" : "Stop adding \(upload.name)", close: { model.clear(upload) }) {
-            if failure != nil { Button("Try again") { model.retry(upload) }.buttonStyle(Pill()) }
+            if failure != nil {
+                if let lent {
+                    Text("You can pick the original .ipa yourself instead.").font(.footnote).foregroundColor(Look.soft)
+                    HStack(spacing: 8) { Button("Pick the .ipa") { model.supply(upload) }.buttonStyle(Pill()); Button("Try again") { model.retry(upload) }.buttonStyle(Pill(quiet: true)) }
+                    Button("Install without the new icon") { model.clear(upload); model.installAsItIs(lent) }.font(.subheadline).frame(minHeight: 44)
+                } else { Button("Try again") { model.retry(upload) }.buttonStyle(Pill()) }
+            }
         }
     }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 /// Shows what is in the files you picked before anything is sent.
 struct ReviewView: View {
     @EnvironmentObject private var model: ShelfModel
+    @State private var naming: IpaInfo?
     private var good: Int { model.review.filter { $0.info != nil }.count }
 
     var body: some View {
@@ -13,9 +14,9 @@ struct ReviewView: View {
                 ForEach(model.review) { c in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 14) {
-                            FileIcon(info: c.info, side: 60)
+                            if let i = model.extras.icons[c.info?.bundleID ?? ""] { Picture(data: i, side: 60) } else { FileIcon(info: c.info, side: 60) }
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(c.info?.name ?? c.file.lastPathComponent).font(.headline).lineLimit(2)
+                                Text(model.extras.options[c.info?.bundleID ?? ""].flatMap { $0.name.isEmpty ? nil : $0.name } ?? c.info?.name ?? c.file.lastPathComponent).font(.headline).lineLimit(2)
                                 if let i = c.info {
                                     Text([i.version, Look.size(i.bytes), i.minimumIOS.map { "iOS \($0)+" } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(.subheadline).foregroundColor(Look.soft)
                                     Text(i.bundleID).font(.footnote).foregroundColor(Look.soft).lineLimit(1).truncationMode(.middle)
@@ -24,6 +25,7 @@ struct ReviewView: View {
                         }
                         if let w = warning(c) { Label(w, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundColor(Look.coral) }
                         else if let h = hint(c) { Text(h).font(.subheadline).foregroundColor(Look.soft) }
+                        if let i = c.info { Button { naming = i } label: { Label("Name and icon", systemImage: "paintbrush") }.font(.subheadline).frame(minHeight: 44) }
                     }
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading).panel()
                 }
@@ -38,6 +40,7 @@ struct ReviewView: View {
             .padding(20).padding(.top, 14).frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .background(Look.night.ignoresSafeArea()).presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        .sheet(isPresented: Binding { naming != nil } set: { if !$0 { naming = nil } }) { if let i = naming { NameIconView(id: i.bundleID, name: i.name, info: i) } }
     }
 
     private func warning(_ c: Candidate) -> String? {

@@ -7,6 +7,7 @@ struct DetailView: View {
     @Environment(\.dismiss) private var close
     @Environment(\.accent) private var accent
     @State private var options = false
+    @State private var naming = false
     @State private var going: [Build] = []
 
     var body: some View {
@@ -35,6 +36,18 @@ struct DetailView: View {
                 }
                 if app.state == .installed, let back = app.older.first(where: { $0.ticket != nil }) {
                     Button("Go back to \(back.version == b.version || back.version.isEmpty ? "the upload before" : back.version)") { model.install(back); close() }.buttonStyle(Wide(quiet: true)).disabled(model.isBusy(back))
+                }
+                if !b.bundleID.isEmpty {
+                    Button { naming = true } label: {
+                        HStack(spacing: 10) {
+                            Text("Name and icon"); Spacer()
+                            Text(model.extras.options[id]?.name ?? "").foregroundColor(Look.soft).lineLimit(1)
+                            if let i = model.extras.icons[id] { Picture(data: i, side: 28) }
+                            Image(systemName: "chevron.right").font(.footnote).foregroundColor(Look.soft)
+                        }
+                        .font(.subheadline).foregroundColor(.white).padding(.horizontal, 16).frame(minHeight: 48).panel().contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
                 if !model.extras.collections.isEmpty {
                     Menu {
@@ -88,6 +101,7 @@ struct DetailView: View {
         .background(Look.night.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $options) { OptionsView(app: app) }
+        .sheet(isPresented: $naming) { NameIconView(id: id, name: b.name, build: b) { close() } }
         .confirmationDialog(going.count > 1 ? "Delete \(b.name) and all \(going.count) uploads from appdb?" : "Delete \(b.name) \(going.first?.version ?? "") from appdb?", isPresented: Binding { !going.isEmpty } set: { if !$0 { going = [] } }, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { let g = going; Task { await model.delete(g) } }
         } message: { Text("This can't be undone. The app on your iPhone isn't touched.") }

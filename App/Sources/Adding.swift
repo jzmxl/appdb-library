@@ -3,7 +3,9 @@ import SwiftUI
 
 /// Something on its way into your library.
 struct Upload: Identifiable, Equatable {
-    enum Origin: Equatable { case file(URL), link(URL), release(String, Release) }
+    enum Origin: Equatable { case file(URL), link(URL), release(String, Release), library(Build)
+        var library: Build? { if case .library(let b) = self { return b }; return nil }
+    }
     enum Phase: Equatable { case waiting, fetching(Double), sending(Double), checking(String), done, failed(String) }
     var id = UUID().uuidString
     var name: String
@@ -26,6 +28,7 @@ struct Upload: Identifiable, Equatable {
         switch origin {
         case .file: kinds.insert(.upload, at: 0)
         case .release(_, let r): kinds.insert(contentsOf: [.download, .upload], at: 0); bytes = r.bytes
+        case .library: kinds.insert(contentsOf: [.download, .upload], at: 0)
         case .link: break
         }
         track = Track(kinds, bytes: bytes)
@@ -140,28 +143,35 @@ extension ShelfModel {
         do {
             if !loaded { await refreshAnew() }
             let before = Set(builds.map(\.id))
-            var bundle = u.info?.bundleID
+            var bundle = u.info?.bundleID, mark: String?
             switch u.origin {
             case .link(let link):
                 set(u.id, .checking("appdb is downloading it"))
                 try await client.add(link: link, job: u.job)
             case .file(let file):
-                try await push(file, u)
-            case .release(_, let r):
+                mark = try await push(file, u, bundle)
+            case .library(let b):
+                let file = try Inbox.place("app.ipa")
+                defer { Inbox.remove(file) }
+                try await fetch(b, u, to: file)
+                mark = try await push(file, u, bundle)
+            case .release(let repo, let r):
                 set(u.id, .fetching(0))
                 let file = try Inbox.place(r.file)
                 defer { Inbox.remove(file) }
-                try await steady(u.id) { set(u.id, .fetching(0)); try await Line.shared.download(r.url, to: file, progress(u.id, fetching: true)) }
+                try await steady(u.id) { set(u.id, .fetching(0)); try await download(r.url, file, progress(u.id, fetching: true)) }
                 let info = try await Task.detached { try IpaFile.read(file) }.value
                 bundle = info.bundleID
                 if let i = uploads.firstIndex(where: { $0.id == u.id }) { uploads[i].info = info; uploads[i].name = info.name; uploads[i].track.bytes = info.bytes }
-                try await push(file, u)
+                took(repo, r, info)
+                mark = try await push(file, u, bundle)
             }
             set(u.id, .checking("appdb is checking it"))
             try await waitForCheck(u.id, uploads.first { $0.id == u.id }?.job ?? u.job)
             await refreshAnew()
             let new = builds.filter { !before.contains($0.id) && (bundle == nil || $0.bundleID == bundle) }.min { $0.place < $1.place }
             if case .release(let repo, let r) = u.origin { took(repo, r) }
+            if let new, let mark { extras.dressed[new.id] = mark }
             if case .file(let f) = u.origin { Inbox.remove(f) }
             if let o = u.original { try? FileManager.default.removeItem(at: o); lookInFolder() }
             set(u.id, .done)
@@ -170,7 +180,7 @@ extension ShelfModel {
                     // One card for the whole trip: the install carries on from the upload's timings.
                     carried[new.id] = uploads.first { $0.id == u.id }?.track
                     uploads.removeAll { $0.id == u.id }
-                    install(new)
+                    installAsItIs(new)
                     return
                 } else { note = "\(u.name) was accepted, but hasn't appeared in your library yet. Pull down to refresh in a moment." }
             }
@@ -189,7 +199,73 @@ extension ShelfModel {
         }
     }
 
-    private func push(_ file: URL, _ u: Upload) async throws {
+    /// Gets a library app's file back: from GitHub if that is where it came from, otherwise appdb signs a copy and hands it over.
+    private func fetch(_ b: Build, _ u: Upload, to file: URL) async throws {
+        set(u.id, .fetching(0))
+        if let r = extras.sources.first(where: { $0.holds == b.bundleID && $0.version == b.version && $0.latest?.tag == $0.taken })?.latest {
+            try await steady(u.id) { set(u.id, .fetching(0)); try? FileManager.default.removeItem(at: file); try await download(r.url, file, progress(u.id, fetching: true)) }
+        } else {
+            // Tickets go stale, so ask for a new one.
+            await refreshAnew()
+            let c = client, get = download
+            let started = try await c.requestFile(builds.first { $0.id == b.id } ?? b)
+            // appdb lists this as an install, which it isn't.
+            if let line = started.history { forget(line) }
+            let link = try await c.fileLink(started) { m in
+                let list = try Inbox.place("list")
+                defer { Inbox.remove(list) }
+                try await get(m, list) { _ in }
+                return try Data(contentsOf: list)
+            }
+            change(u.id) { $0.track.restart() }
+            try await steady(u.id) { try? FileManager.default.removeItem(at: file); try await get(link, file, progress(u.id, fetching: true)) }
+        }
+        guard try await Task.detached(operation: { try IpaFile.read(file) }).value.bundleID == b.bundleID else { throw AppdbError.refused("appdb changed this app's ID when it signed the copy, so that copy can't be used.") }
+    }
+
+    /// Puts your icon in, then uploads. Gives back a mark for the icon it now has, or nil if it was left alone.
+    private func push(_ plain: URL, _ u: Upload, _ bundle: String?) async throws -> String? {
+        guard let bundle else { try await send(plain, u); return nil }
+        let icon = extras.icons[bundle]
+        var again = false
+        if case .library = u.origin { again = true }
+        guard icon != nil || again else { try await send(plain, u); return nil }
+        let pictures = icon.flatMap(IconArt.pictures)
+        let changed = try Inbox.place(plain.lastPathComponent)
+        defer { Inbox.remove(changed) }
+        do { try await Task.detached { try Dress.change(plain, pictures: pictures, to: changed) }.value }
+        catch {
+            if again { throw error }
+            note = "\(u.name) kept its own icon. \(error.localizedDescription)"
+            try await send(plain, u)
+            return nil
+        }
+        if let i = uploads.firstIndex(where: { $0.id == u.id }), let icon { uploads[i].info?.icon = icon }
+        try await send(changed, u)
+        return Extras.mark(icon)
+    }
+
+    /// For when appdb won't give a file back: you pick the original yourself.
+    func supply(_ u: Upload) {
+        guard case .library(let b) = u.origin else { return }
+        FilePicker.shared.show([.ipa, .zip, .data], many: false) { urls in
+            Task {
+                guard let url = urls.first else { return }
+                self.reading = true
+                let got = await Task.detached { Inbox.take(url) }.value
+                self.reading = false
+                guard let c = got.first(where: { $0.info?.bundleID == b.bundleID }), let i = self.uploads.firstIndex(where: { $0.id == u.id }) else {
+                    got.forEach { Inbox.remove($0.file) }
+                    self.note = "That isn't \(b.name). Pick the .ipa with the app ID \(b.bundleID)."
+                    return
+                }
+                self.uploads[i] = Upload(name: b.name, info: c.info, origin: .file(c.file), installAfter: true, original: c.original)
+                self.startSending()
+            }
+        }
+    }
+
+    private func send(_ file: URL, _ u: Upload) async throws {
         let c = client, id = u.id
         let (data, code) = try await steady(id) {
             set(id, .sending(0))
@@ -223,7 +299,10 @@ extension ShelfModel {
     /// Releases you haven't fetched yet, App Installer's own first.
     var news: [Source] { [selfUpdate].compactMap { $0 } + extras.sources.filter { $0.hasNew && $0.taken != nil } }
 
-    private func took(_ repo: String, _ r: Release) { if let i = extras.sources.firstIndex(where: { $0.repo == repo }) { extras.sources[i].taken = r.tag } }
+    private func took(_ repo: String, _ r: Release, _ info: IpaInfo? = nil) {
+        guard let i = extras.sources.firstIndex(where: { $0.repo == repo }) else { return }
+        if let info { extras.sources[i].holds = info.bundleID; extras.sources[i].version = info.version } else { extras.sources[i].taken = r.tag }
+    }
 
     func follow(_ text: String) async -> String? {
         guard let repo = GitHub.repo(from: text) else { return "Type it as owner/repo, or paste the repo's GitHub link." }

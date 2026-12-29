@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("accent") private var accent = Accent.sky
     @AppStorage("lock") private var lock = false
     @AppStorage("alerts") private var alerts = false
+    @AppStorage("island") private var island = true
     @State private var path: [String] = []
     @State private var leaving = false
     @State private var backup: URL?
@@ -50,12 +51,13 @@ struct SettingsView: View {
                             Alerts.remind(plusUntil: model.phone?.plusUntil)
                         }
                     })
+                    if Island.built { Toggle("Progress in the Dynamic Island", isOn: $island).onChange(of: island) { _ in model.island() } }
                 } header: { Text("App Installer") } footer: { Text("Notifications tell you about new GitHub releases, and when PLUS has a week left. iOS decides how often App Installer can check.") }
                     .listRowBackground(Look.card)
                 Section {
                     if let backup { ShareLink(item: backup) { Text("Save a backup") } }
                     Button("Load a backup") { FilePicker.shared.show([.json], many: false) { if let u = $0.first { load(u) } } }
-                } footer: { Text("Holds your pins, notes, collections, hidden apps, install options and GitHub repos. Your login is never in it.") }
+                } footer: { Text("Holds your pins, notes, collections, hidden apps, names and icons, install options and GitHub repos. Your login is never in it.") }
                     .listRowBackground(Look.card)
                 Section {
                     Button(copied ? "Copied" : "Copy details for fault finding") { Task { UIPasteboard.general.string = await model.faultFinding(); copied = true } }

@@ -6,11 +6,12 @@ struct OptionsView: View {
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.dismiss) private var close
     @State private var o = InstallOptions()
+    /// The name is changed on its own screen, so a reset leaves it alone.
+    private var plain: InstallOptions { var p = InstallOptions(); p.name = o.name; return p }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section { TextField(app.newest.name, text: $o.name) } header: { Text("Name on the Home Screen") }.listRowBackground(Look.card)
                 Section {
                     TextField("5 letters", text: $o.copyID).textInputAutocapitalization(.never).autocorrectionDisabled()
                     if let p = o.problem { Text(p).font(.footnote).foregroundColor(Look.coral) }
@@ -22,7 +23,7 @@ struct OptionsView: View {
                     Toggle("Faster code for emulators (JIT)", isOn: $o.jit)
                     Toggle("Push notifications", isOn: $o.push)
                 } header: { Text("Extras") } footer: { Text("appdb makes these changes while signing. Some apps crash with them on. appdb warns that push raises the risk of Apple revoking the certificate, so only use it where you need it.") }.listRowBackground(Look.card)
-                if !o.isPlain { Section { Button("Reset options", role: .destructive) { o = InstallOptions() } }.listRowBackground(Look.card) }
+                if o != plain { Section { Button("Reset options", role: .destructive) { o = plain } }.listRowBackground(Look.card) }
             }
             .scrollContentBackground(.hidden).background(Look.night.ignoresSafeArea())
             .navigationTitle("Install options").navigationBarTitleDisplayMode(.inline)

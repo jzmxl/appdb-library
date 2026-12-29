@@ -31,10 +31,7 @@ public enum IpaFile {
     public static func read(_ url: URL) throws -> IpaInfo {
         do {
             let zip = try Zip(url)
-            guard let plistEntry = zip.entries.first(where: { e in
-                let p = e.name.split(separator: "/", omittingEmptySubsequences: false)
-                return p.count == 3 && p[0] == "Payload" && p[1].hasSuffix(".app") && p[2] == "Info.plist"
-            }) else { throw NotAnApp() }
+            guard let plistEntry = plist(in: zip) else { throw NotAnApp() }
             let data = Data(try zip.unpack(plistEntry))
             guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                   let bundleID = info["CFBundleIdentifier"] as? String, !bundleID.isEmpty else { throw NotAnApp() }
@@ -46,6 +43,13 @@ public enum IpaFile {
                            version: text("CFBundleShortVersionString") ?? text("CFBundleVersion") ?? "", build: text("CFBundleVersion") ?? "",
                            minimumIOS: text("MinimumOSVersion"), bytes: Int64(zip.size), icon: picture.flatMap { try? Data(zip.unpack($0)) })
         } catch { throw NotAnApp() }
+    }
+
+    static func plist(in zip: Zip) -> Zip.Entry? {
+        zip.entries.first { e in
+            let p = e.name.split(separator: "/", omittingEmptySubsequences: false)
+            return p.count == 3 && p[0] == "Payload" && p[1].hasSuffix(".app") && p[2] == "Info.plist"
+        }
     }
 
     /// Takes the .ipa files out of an ordinary .zip. Each lands in the folder under its own plain name.

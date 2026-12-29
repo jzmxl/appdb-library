@@ -110,6 +110,8 @@ public struct Command: Equatable, Sendable {
     public var uuid: String
     public var status: String
     public var manifest: URL?
+    /// A direct link to the signed .ipa, when one was asked for.
+    public var file: URL?
     public var finished: Bool
     public var error: String?
 
@@ -122,7 +124,16 @@ public struct Command: Equatable, Sendable {
         uuid = j["uuid"].string ?? ""
         status = (j["status"].string ?? "").lowercased()
         manifest = p["manifest_uri"].webURL
+        file = Self.link(p) ?? Self.link(j)
         finished = p["is_installation_finished"].bool
         error = p["error"].string.map(plainWords)
+    }
+
+    /// appdb doesn't document where the link is, so this takes any address that ends in .ipa, then any field named for one.
+    private static func link(_ j: Loose) -> URL? {
+        guard case .object(let o) = j else { return nil }
+        let links = o.sorted { $0.key < $1.key }.compactMap { k, v in v.webURL.map { (k.lowercased(), $0) } }
+        return links.first { $0.1.pathExtension.lowercased() == "ipa" }?.1
+            ?? links.first { k, _ in (k.contains("ipa") || k.contains("download")) && !k.contains("manifest") && !k.contains("icon") && !k.contains("image") }?.1
     }
 }

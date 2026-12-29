@@ -16,6 +16,8 @@ public struct Source: Codable, Equatable, Identifiable, Sendable {
     public var latest: Release?
     /// The release you last fetched, and the one you were last told about.
     public var taken: String?, told: String?
+    /// The app it turned out to hold, and that app's version, once it has been fetched.
+    public var holds: String?, version: String?
     public var id: String { repo.lowercased() }
     public var hasNew: Bool { latest != nil && latest?.tag != taken }
     public init(repo: String, latest: Release? = nil, taken: String? = nil) { self.repo = repo; self.latest = latest; self.taken = taken }

@@ -86,7 +86,7 @@ final class Line: NSObject, URLSessionTaskDelegate {
     }
     func download(_ url: URL, to file: URL, _ report: @escaping @Sendable (Double) -> Void) async throws {
         let (temp, reply) = try await open.download(from: url, delegate: Got(report))
-        guard (reply as? HTTPURLResponse)?.statusCode == 200 else { throw AppdbError.refused("GitHub didn't send the file. Try again later.") }
+        guard (reply as? HTTPURLResponse)?.statusCode == 200 else { throw AppdbError.refused("The file didn't arrive. Try again later.") }
         try FileManager.default.moveItem(at: temp, to: file)
     }
 

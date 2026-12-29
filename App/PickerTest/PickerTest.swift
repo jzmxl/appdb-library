@@ -67,4 +67,45 @@ final class PickerTest: XCTestCase {
         name.typeText("Tools"); app.buttons["Save"].tap()
         XCTAssertTrue(app.buttons["Tools"].waitForExistence(timeout: 5))
     }
+
+    func testNameAndIcon() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "dress"]
+        app.launch()
+        let tile = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sample Notes'")).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 20)); tile.tap()
+        app.buttons["Name and icon"].firstMatch.tap()
+        let name = app.textFields["Name on the Home Screen"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5)); name.tap(); name.typeText("My notes\n")
+        app.buttons["Colour and symbol"].tap()
+        app.buttons["Colour 3"].tap(); app.buttons["music note"].tap()
+        sleep(5)
+        let go = app.buttons["Save and install"]
+        if !go.isHittable { app.swipeUp() }
+        go.tap()
+        // The practice appdb refuses an upload that doesn't have the new icon inside.
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Done in'")).firstMatch.waitForExistence(timeout: 90))
+    }
+
+    func testProgressInTheIsland() {
+        let app = XCUIApplication(), home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        app.launchArguments = ["-demo", "island"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["1 more waiting"].waitForExistence(timeout: 20)); sleep(3)
+        XCUIDevice.shared.press(.home); sleep(6)
+        print("STEP island", home.staticTexts.allElementsBoundByIndex.prefix(40).map(\.label))
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.028)).press(forDuration: 1.5); sleep(6)
+        home.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap(); sleep(2)
+        let lock = NSSelectorFromString("pressLockButton")
+        if XCUIDevice.shared.responds(to: lock) { XCUIDevice.shared.perform(lock); sleep(2); XCUIDevice.shared.press(.home); sleep(6) }
+    }
+
+    /// A real app that was given a new icon and then installed.
+    func testNewIconOnTheHomeScreen() {
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        XCUIDevice.shared.press(.home); sleep(1); XCUIDevice.shared.press(.home); sleep(2)
+        let icon = home.icons["Dressed"].firstMatch
+        for _ in 0..<4 where !icon.isHittable { home.swipeLeft(); sleep(1) }
+        XCTAssertTrue(icon.exists); sleep(5)
+    }
 }
