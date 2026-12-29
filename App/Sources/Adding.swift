@@ -11,6 +11,7 @@ struct Upload: Identifiable, Equatable {
     var origin: Origin
     var phase = Phase.waiting
     var installAfter: Bool
+    var original: URL?
     var isOver: Bool { switch phase { case .done, .failed: return true; default: return false } }
 }
 
@@ -26,7 +27,7 @@ extension ShelfModel {
     func dropReview() { review.forEach { Inbox.remove($0.file) }; review = [] }
 
     func addReviewed(install: Bool) {
-        uploads += review.compactMap { c in c.info.map { Upload(name: $0.name, info: $0, origin: .file(c.file), installAfter: install) } }
+        uploads += review.compactMap { c in c.info.map { Upload(name: $0.name, info: $0, origin: .file(c.file), installAfter: install, original: c.original) } }
         review = []
         startSending()
     }
@@ -107,9 +108,10 @@ extension ShelfModel {
             set(u.id, .checking("appdb is checking it"))
             try await waitForCheck(u.id)
             await refreshAnew()
-            let new = builds.filter { !before.contains($0.id) && (bundle == nil || $0.bundleID == bundle) }.max { $0.id < $1.id }
+            let new = builds.filter { !before.contains($0.id) && (bundle == nil || $0.bundleID == bundle) }.min { $0.place < $1.place }
             if case .release(let repo, let r) = u.origin { took(repo, r) }
             if case .file(let f) = u.origin { Inbox.remove(f) }
+            if let o = u.original { try? FileManager.default.removeItem(at: o); lookInFolder() }
             set(u.id, .done)
             if u.installAfter {
                 if let new { install(new) } else { note = "\(u.name) was accepted, but hasn't appeared in your library yet. Pull down to refresh in a moment." }

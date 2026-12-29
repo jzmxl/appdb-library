@@ -10,8 +10,8 @@ struct SettingsView: View {
     @AppStorage("alerts") private var alerts = false
     @State private var path: [String] = []
     @State private var leaving = false
-    @State private var saving = false
-    @State private var loading = false
+    @State private var backup: URL?
+    @State private var copied = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -53,11 +53,12 @@ struct SettingsView: View {
                 } header: { Text("App Shelf") } footer: { Text("Notifications tell you about new GitHub releases, and when PLUS has a week left. iOS decides how often App Shelf can check.") }
                     .listRowBackground(Look.card)
                 Section {
-                    Button("Save a backup") { saving = true }
-                    Button("Load a backup") { loading = true }
+                    if let backup { ShareLink("Save a backup", item: backup) }
+                    Button("Load a backup") { FilePicker.shared.show([.json], many: false) { if let u = $0.first { load(u) } } }
                 } footer: { Text("Holds your pins, notes, hidden apps, install options and GitHub repos. Your login is never in it.") }
                     .listRowBackground(Look.card)
                 Section {
+                    Button(copied ? "Copied" : "Copy details for fault finding") { Task { UIPasteboard.general.string = await model.faultFinding(); copied = true } }
                     Button("Clear stuck installs") { Task { await model.clearStuck() } }
                     Link("Open appdb devices page", destination: URL(string: "https://appdb.to/my/devices")!)
                     Button("Sign out", role: .destructive) { leaving = true }
@@ -72,16 +73,18 @@ struct SettingsView: View {
             .confirmationDialog("Sign out of appdb?", isPresented: $leaving, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { close(); model.signOut() }
             } message: { Text("Your library stays on appdb. You'll need a new code to sign back in here.") }
-            .fileExporter(isPresented: $saving, document: BackupFile(model.extras), contentType: .json, defaultFilename: "App Shelf backup") { _ in }
-            .background { Color.clear.fileImporter(isPresented: $loading, allowedContentTypes: [.json]) { load($0) } }
             .alert(model.note ?? "", isPresented: Binding { model.note != nil } set: { if !$0 { model.note = nil } }) { Button("OK") {} }
-            .onAppear { if let start, path.isEmpty { path = [start] } }
+            .onAppear { writeBackup(); if let start, path.isEmpty { path = [start] } }
             .task { await model.loadAccount() }
         }
     }
 
-    private func load(_ picked: Result<URL, Error>) {
-        guard case .success(let url) = picked else { return }
+    private func writeBackup() {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("App Shelf backup.json")
+        backup = (try? JSONEncoder().encode(model.extras).write(to: u)) == nil ? nil : u
+    }
+
+    private func load(_ url: URL) {
         let ok = url.startAccessingSecurityScopedResource()
         defer { if ok { url.stopAccessingSecurityScopedResource() } }
         guard let d = try? Data(contentsOf: url), let e = try? JSONDecoder().decode(Extras.self, from: d) else { model.note = "That isn't an App Shelf backup."; return }

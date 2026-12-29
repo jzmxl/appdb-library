@@ -13,7 +13,6 @@ struct LibraryView: View {
     @State private var filter = ShelfFilter.all
     @State private var search = ""
     @State private var sheet: Sheet?
-    @State private var picking = false
     /// Apps ticked in Select mode. Nil when not selecting.
     @State private var ticked: Set<String>?
     @State private var going: [Build] = []
@@ -34,6 +33,17 @@ struct LibraryView: View {
                     if let running = model.running { ProgressCard(running: running, waiting: model.queue) }
                     ForEach(model.uploads) { UploadCard(upload: $0) }
                     if model.reading { HStack(spacing: 12) { ProgressView(); Text("Opening your file") }.padding(16).frame(maxWidth: .infinity, alignment: .leading).panel() }
+                    if !model.inFolder.isEmpty && model.uploads.isEmpty {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("In your App Shelf folder").font(.headline)
+                                Text(model.inFolder.map(\.lastPathComponent).joined(separator: ", ")).font(.footnote).foregroundColor(Look.soft).lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
+                            Button("Install") { let f = model.inFolder; Task { await model.pick(f) } }.buttonStyle(Pill())
+                        }
+                        .padding(14).panel()
+                    }
                     if let problem = model.problem { trouble(problem) }
                     if model.loaded { library } else if model.problem == nil { ProgressView("Getting your library").frame(maxWidth: .infinity).padding(.top, 120) }
                 }
@@ -56,9 +66,6 @@ struct LibraryView: View {
             case .sources: SourcesView()
             }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.ipa, .zip, .data], allowsMultipleSelection: true) { r in
-            if case .success(let urls) = r, !urls.isEmpty { Task { await model.pick(urls) } }
-        }
         .confirmationDialog("Delete \(going.count == 1 ? going[0].name : "\(Set(going.map(\.bundleID)).count) apps") from appdb?", isPresented: Binding { !going.isEmpty } set: { if !$0 { going = [] } }, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { let g = going; ticked = nil; Task { await model.delete(g) } }
         } message: { Text("Every upload goes, and this can't be undone. Apps on your iPhone aren't touched.") }
@@ -72,6 +79,8 @@ struct LibraryView: View {
             shortcut()
             await model.checkSources(ifOlderThan: 900)
         }
+        .onAppear { model.lookInFolder() }
+        .onChange(of: phase) { if $0 == .active { model.lookInFolder() } }
         .onChange(of: phase) { if $0 == .active, model.loaded, model.running == nil, model.uploads.isEmpty, model.live { Task { await model.refresh(); await model.checkSources(ifOlderThan: 3600) } } }
     }
 
@@ -83,7 +92,8 @@ struct LibraryView: View {
         } else {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Menu {
-                    Button { picking = true } label: { Label("Install from Files", systemImage: "folder") }
+                    Button { model.pickFiles() } label: { Label("Install from Files", systemImage: "folder") }
+                    Button { Task { await model.paste() } } label: { Label("Paste a copied .ipa", systemImage: "doc.on.clipboard") }
                     Button { sheet = .link } label: { Label("Add from a link", systemImage: "link") }
                     Button { sheet = .sources } label: { Label("GitHub releases", systemImage: "shippingbox") }
                     Divider()
@@ -123,7 +133,7 @@ struct LibraryView: View {
         }
         if model.apps.isEmpty {
             blank("Your library is empty", "Add an .ipa from your iPhone's Files, a link or GitHub.")
-            Button("Install from Files") { picking = true }.buttonStyle(Wide())
+            Button("Install from Files") { model.pickFiles() }.buttonStyle(Wide())
         } else {
             if !fresh.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -272,9 +282,9 @@ struct LibraryView: View {
     private func facts(_ b: Build) -> String { [b.version, Look.size(b.bytes), b.minimumIOS.map { "iOS \($0)+" } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") }
 
     private func line(_ app: ShelfApp) -> String {
-        let when = app.newest.added.map { "added \(Look.day($0))" }
+        let when = app.newest.added.map { "added \(Look.day($0))" }, count = app.builds.count > 1 ? ", \(app.builds.count) uploads" : ""
         if case .update(let from) = app.state { return (from.isEmpty || from == app.newest.version ? "New build" : "You have \(from)") + (when.map { ", \($0)" } ?? "") }
-        return when?.opened ?? app.id
+        return (when?.opened ?? (app.installed == nil ? "Not installed" : "Installed")) + count
     }
 
     private func blank(_ title: String, _ words: String) -> some View {
@@ -299,7 +309,7 @@ struct LibraryView: View {
         Hooks.waiting = nil
         sheet = nil
         switch what {
-        case "files": picking = true
+        case "files": model.pickFiles()
         case "github": sheet = .sources
         case "update": if ready.isEmpty { model.note = "Everything is up to date." } else { ready.forEach { model.install($0.newest) } }
         default: break
@@ -307,7 +317,7 @@ struct LibraryView: View {
     }
 
     private func pose() {
-        asList = ["list", "flow", "select", "missing"].contains(picture); order = .newest
+        asList = ["list", "flow", "select", "missing", "nodates"].contains(picture); order = .newest
         switch picture {
         case "details", "detailslow": sheet = .app("uk.co.jzmxl.cookalong")
         case "refused": sheet = .app("sample.player")

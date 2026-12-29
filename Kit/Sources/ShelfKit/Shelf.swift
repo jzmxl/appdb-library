@@ -27,8 +27,11 @@ public struct ShelfApp: Identifiable, Equatable, Sendable {
     public var state: State {
         guard let installed else { return .notInstalled }
         if installed.buildID == newest.id { return .installed }
+        // A build we can still see further down the list is older for certain.
+        if builds.contains(where: { $0.id == installed.buildID }) { return .update(from: installed.version) }
         if let added = newest.added { return added > installed.date ? .update(from: installed.version) : .installed }
-        return newest.version == installed.version ? .installed : .update(from: installed.version)
+        // Otherwise only a higher version number counts, so an older upload is never offered as an update.
+        return newest.version.compare(installed.version, options: .numeric) == .orderedDescending ? .update(from: installed.version) : .installed
     }
 
     public var hasUpdate: Bool { if case .update = state { return true }; return false }
@@ -43,7 +46,7 @@ public enum Shelf {
     public static func arrange(_ builds: [Build], history all: [PastInstall], own: [String: InstallRecord], ignoring: Set<String> = []) -> [ShelfApp] {
         let history = all.filter { $0.error == nil && !ignoring.contains($0.uuid) }
         return Dictionary(grouping: builds) { $0.bundleID.isEmpty ? "id-\($0.id)" : $0.bundleID }.map { key, group in
-            let sorted = group.sorted { ($0.added ?? .distantPast, $0.id) > ($1.added ?? .distantPast, $1.id) }
+            let sorted = group.sorted { $0.place < $1.place }
             let ids = Set(group.map(\.id)), names = Set(group.map { $0.name.lowercased() })
             let past = history.filter { $0.buildID > 0 && ids.contains($0.buildID) || names.contains($0.name.lowercased()) }
                 .max { $0.date < $1.date }.map { InstallRecord(buildID: $0.buildID, version: $0.version, date: $0.date) }
@@ -71,7 +74,7 @@ public enum Shelf {
             let byName = a.newest.name.lowercased() == b.newest.name.lowercased() ? a.id < b.id : a.newest.name.lowercased() < b.newest.name.lowercased()
             switch order {
             case .name: return byName
-            case .newest: return a.newest.added == b.newest.added ? byName : (a.newest.added ?? .distantPast) > (b.newest.added ?? .distantPast)
+            case .newest: return a.newest.place == b.newest.place ? byName : a.newest.place < b.newest.place
             case .installed: return a.installed?.date == b.installed?.date ? byName : (a.installed?.date ?? .distantPast) > (b.installed?.date ?? .distantPast)
             case .size: return a.newest.bytes == b.newest.bytes ? byName : a.newest.bytes > b.newest.bytes
             }

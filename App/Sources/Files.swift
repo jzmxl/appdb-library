@@ -10,6 +10,8 @@ struct Candidate: Identifiable, Equatable {
     var file: URL
     var info: IpaInfo?
     var problem: String?
+    /// Set when it came from App Shelf's own folder, so it can be tidied away once appdb has it.
+    var original: URL?
 }
 
 /// Private copies of files on their way to appdb. Emptied each time the app starts.
@@ -35,14 +37,20 @@ enum Inbox {
             }
             if let e = fault ?? failed { throw e }
             // "Open in App Shelf" leaves a copy behind in Documents/Inbox.
-            if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
-            return check(copy)
-        } catch { return Candidate(file: url, problem: "Couldn't open this file. \(error.localizedDescription)") }
+            // The picker and paste leave one too.
+            if url.path.contains("/Documents/Inbox/") || url.path.contains("-Inbox/") || url.path.contains("/tmp/inbox/") { try? FileManager.default.removeItem(at: url) }
+            var c = check(copy)
+            if url.deletingLastPathComponent().standardizedFileURL == Folder.url.standardizedFileURL { c.original = url }
+            return c
+        } catch { return Candidate(file: url, problem: "iOS wouldn't hand this file over. In Files, move it into On My iPhone, App Shelf, then come back here.") }
     }
 
     static func check(_ copy: URL) -> Candidate {
         do { return Candidate(file: copy, info: try IpaFile.read(copy)) }
-        catch { remove(copy); return Candidate(file: copy, problem: error.localizedDescription) }
+        catch {
+            remove(copy)
+            return Candidate(file: copy, problem: copy.pathExtension.lowercased() == "zip" ? "This is a zip. Tap it in the Files app to unpack it, then pick the .ipa inside." : error.localizedDescription)
+        }
     }
 }
 
@@ -90,12 +98,4 @@ final class Line: NSObject, URLSessionTaskDelegate {
         init(_ r: @escaping @Sendable (Double) -> Void) { report = r }
         func urlSession(_ s: URLSession, didCreateTask task: URLSessionTask) { watch = task.progress.observe(\.fractionCompleted) { [report] p, _ in report(p.fractionCompleted) } }
     }
-}
-
-struct BackupFile: FileDocument {
-    static let readableContentTypes = [UTType.json]
-    var data: Data
-    init(_ e: Extras) { data = (try? JSONEncoder().encode(e)) ?? Data() }
-    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }

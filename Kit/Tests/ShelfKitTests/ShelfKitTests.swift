@@ -43,7 +43,7 @@ final class ShelfKitTests: XCTestCase {
     func testMixedTypes() async throws {
         let odd = #"{"id":9,"name":null,"bundle_id":"c.d","bundle_version":2.1,"size":null,"updated_at":"0","icon_uri":"http://x.to/i.png","installation_ticket":"","no_installation_ticket_failure_reason":{"code":"E","translated":"Buy <a href='/x'>PLUS<\/a> &amp; retry"}}"#
         let apps = try await FakeAppdb(["get_ipas": [ok("[\(ipa(7)),\(odd)]")]]).client.library()
-        XCTAssertEqual(apps[0], Build(id: 7, name: "Games", bundleID: "a.b", version: "1.0", bytes: 32505856, added: now, minimumIOS: "16", icon: URL(string: "https://x.to/i.png"), ticket: "T7"))
+        XCTAssertEqual(apps[0], Build(id: 7, name: "Games", bundleID: "a.b", version: "1.0", bytes: 32505856, added: now, minimumIOS: "16", icon: URL(string: "https://x.to/i.png"), ticket: "T7", place: 0))
         XCTAssertEqual(apps[1].name, "c.d"); XCTAssertEqual(apps[1].version, "2.1")
         XCTAssertNil(apps[1].added); XCTAssertNil(apps[1].icon); XCTAssertNil(apps[1].ticket)
         XCTAssertEqual(apps[1].refusal, "Buy PLUS & retry")
@@ -120,7 +120,7 @@ final class ShelfKitTests: XCTestCase {
 
     // Shelf rules
     func build(_ id: Int, _ v: String, _ days: Double, _ bundle: String = "a", _ name: String = "Games") -> Build {
-        Build(id: id, name: name, bundleID: bundle, version: v, bytes: Int64(id), added: now + days * day)
+        Build(id: id, name: name, bundleID: bundle, version: v, bytes: Int64(id), added: now + days * day, place: 100 - Int(days))
     }
     func testSameAppIsOneEntry() {
         let s = Shelf.arrange([build(1, "1.0", 0), build(3, "1.2", 2), build(2, "1.1", 1), build(4, "9", 0, "", "X"), build(5, "9", 0, "", "Y")], history: [], own: [:])
@@ -137,6 +137,35 @@ final class ShelfKitTests: XCTestCase {
         XCTAssertEqual(state([old], ["a": InstallRecord(buildID: 2, version: "1.0", date: now + 3 * day)]), .installed)
         XCTAssertEqual(state([old], ["a": InstallRecord(buildID: 1, version: "1.0", date: now + 3 * day, removed: true)]), .notInstalled)
         XCTAssertEqual(state([PastInstall(buildID: 2, name: "Games", version: "1.0", date: now + 5 * day)], ["a": InstallRecord(buildID: 1, version: "1.0", date: now + 3 * day, removed: true)]), .installed, "installed again later")
+    }
+    /// What the real library looks like: no dates at all, newest first.
+    func testNewestFirstWithoutDates() async throws {
+        func row(_ id: Int, _ name: String, _ bundle: String, _ v: String) -> String { #"{"id":\#(id),"name":"\#(name)","bundle_id":"\#(bundle)","bundle_version":"\#(v)","installation_ticket":"t"}"# }
+        let list = [row(5, "App Shelf", "shelf", "2.0"), row(90, "Cameras", "cam", "1.0"), row(4, "App Shelf", "shelf", "1.0"), row(3, "Cookalong", "cook", "1.2.1"), row(91, "Cameras", "cam", "1.0"), row(1, "Apollo", "ap", "1")]
+        let l = try await FakeAppdb(["get_ipas": [ok("[" + list.joined(separator: ",") + "]")]]).client.library()
+        let s = Shelf.arrange(l, history: [PastInstall(buildID: 91, name: "Cameras", version: "1.0", date: now)], own: [:])
+        XCTAssertEqual(Shelf.show(s, order: .newest).map(\.newest.name), ["App Shelf", "Cameras", "Cookalong", "Apollo"])
+        XCTAssertEqual(s.first { $0.id == "shelf" }!.builds.map(\.version), ["2.0", "1.0"])
+        XCTAssertEqual(s.first { $0.id == "cam" }!.state, .update(from: "1.0"), "a rebuild with the same number")
+    }
+    func testOrderHoldsAcrossPages() async throws {
+        let a = "[" + (1...25).map { ipa($0, "b\($0)") }.joined(separator: ",") + "]", b = "[" + (26...30).map { ipa($0, "b\($0)") }.joined(separator: ",") + "]"
+        let l = try await FakeAppdb(["get_ipas": [ok(a, total: "30"), ok(b, total: "30")]]).client.library()
+        XCTAssertEqual(Shelf.show(Shelf.arrange(l, history: [], own: [:]), order: .newest).map(\.newest.id), Array(1...30))
+    }
+    func testOlderUploadIsNotAnUpdate() {
+        let b = Build(id: 9, name: "PS5Upload", bundleID: "p", version: "5.41.0")
+        func state(_ v: String) -> ShelfApp.State { Shelf.arrange([b], history: [PastInstall(buildID: 0, name: "PS5Upload", version: v, date: now)], own: [:])[0].state }
+        XCTAssertEqual(state("13.1.18"), .installed); XCTAssertEqual(state("5.40.9"), .update(from: "5.40.9")); XCTAssertEqual(state("5.41.0"), .installed)
+    }
+    func testDatesInAnyShape() throws {
+        func d(_ j: String) -> Date? { (try! JSONDecoder().decode([Loose].self, from: Data("[\(j)]".utf8)))[0].date }
+        for j in ["1798400000", "\"1798400000\"", "1798400000000"] { XCTAssertEqual(d(j), now, j) }
+        XCTAssertEqual(d("\"2026-12-29 08:55:00\""), d("\"2026-12-29T08:55:00Z\"")); XCTAssertNotNil(d("\"2026-12-29\"")); XCTAssertNil(d("\"\"")); XCTAssertNil(d("null"))
+    }
+    func testShapeHidesValues() async throws {
+        let l = try await FakeAppdb(["get_ipas": [ok("[" + ipa(7) + "]")]]).client.shape()
+        XCTAssertTrue(l.contains("updated_at: number 1798400000")); XCTAssertTrue(l.contains("installation_ticket: text")); XCTAssertFalse(l.joined().contains("T7"))
     }
     func testCancelledInstallIsLeftOut() {
         let h = [PastInstall(uuid: "x", buildID: 1, name: "Games", version: "1.0", date: now + day), PastInstall(uuid: "y", buildID: 2, name: "Games", version: "1.0", date: now + 3 * day)]

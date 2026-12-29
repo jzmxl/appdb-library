@@ -28,3 +28,9 @@ Asked for: install .ipa files from the phone's Files, and as many useful feature
 - **Library:** update all, select, pin, hide, note, delete, older uploads, storage, activity, install options.
 - **App:** Face ID, notifications, colours, backup, Home Screen icon actions.
 - **Left out on purpose:** appdb's public catalogue, its game cheat option and its option to hide sideloading from apps. Widgets need a second signed part, which often breaks when appdb re-signs.
+
+## Version 2.1 (29 December 2026)
+
+- **Order:** real libraries come without dates, but newest first. `Build.place` keeps appdb's order, and "Newest" uses only that. An older or unknown build is never offered as an update.
+- **File picker:** on a re-signed app, Open did nothing. `Signing.fixPicker` gives the picker the ID the app was really signed with, and the picker is asked for a copy. `PickerTest` goes through the real picker.
+- **Without the picker:** App Shelf's own folder in Files, and pasting a copied .ipa.

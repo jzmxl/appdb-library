@@ -50,8 +50,13 @@ public enum Loose: Decodable, Equatable, Sendable {
     }
 
     public var date: Date? {
-        guard let i = int, i > 0 else { return nil }
-        return Date(timeIntervalSince1970: TimeInterval(i))
+        if let i = int { return i > 0 ? Date(timeIntervalSince1970: TimeInterval(i > 100_000_000_000 ? i / 1000 : i)) : nil }
+        guard let s = string else { return nil }
+        if let d = ISO8601DateFormatter().date(from: s) { return d }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
+        for style in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd"] { f.dateFormat = style; if let d = f.date(from: s) { return d } }
+        return nil
     }
 
     /// Only a web address that is safe to open: https with a host.

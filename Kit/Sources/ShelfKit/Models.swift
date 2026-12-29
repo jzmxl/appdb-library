@@ -13,9 +13,12 @@ public struct Build: Identifiable, Equatable, Hashable, Sendable {
     public var ticket: String?
     /// Why appdb will not install it, in appdb's words.
     public var refusal: String?
+    /// Its place in appdb's own list, where 0 is the newest. appdb doesn't always send dates, but always sends this order.
+    public var place: Int = 0
 
     public init(id: Int, name: String, bundleID: String, version: String, bytes: Int64 = 0, added: Date? = nil,
-                minimumIOS: String? = nil, icon: URL? = nil, ticket: String? = nil, refusal: String? = nil) {
+                minimumIOS: String? = nil, icon: URL? = nil, ticket: String? = nil, refusal: String? = nil, place: Int = 0) {
+        self.place = place
         self.id = id; self.name = name; self.bundleID = bundleID; self.version = version; self.bytes = bytes
         self.added = added; self.minimumIOS = minimumIOS; self.icon = icon; self.ticket = ticket; self.refusal = refusal
     }
@@ -27,7 +30,7 @@ public struct Build: Identifiable, Equatable, Hashable, Sendable {
         name = j["name"].string ?? (bundleID.isEmpty ? "App \(id)" : bundleID)
         version = j["bundle_version"].string ?? j["version"].string ?? ""
         bytes = Int64(j["size"].int ?? 0)
-        added = j["updated_at"].date
+        added = j["updated_at"].date ?? j["added_at"].date ?? j["created_at"].date ?? j["added"].date
         minimumIOS = j["min_ios_version"].string
         icon = j["icon_uri"].webURL
         let t = j["installation_ticket"].string

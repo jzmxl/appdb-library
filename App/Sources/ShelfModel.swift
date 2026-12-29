@@ -29,6 +29,8 @@ struct Running: Equatable {
     @Published var review: [Candidate] = []
     @Published var uploads: [Upload] = []
     @Published var reading = false
+    /// .ipa files sitting in App Shelf's own folder.
+    @Published var inFolder: [URL] = []
     // Yours
     @Published var extras = Extras() { didSet { if live, extras != oldValue { UserDefaults.standard.set(try? JSONEncoder().encode(extras), forKey: "extras") } } }
     /// App Shelf's own releases.
@@ -53,6 +55,7 @@ struct Running: Equatable {
         client = AppdbClient(token: live ? Keychain.read() : nil, transport: transport)
         signedIn = client.token != nil
         Inbox.empty()
+        Folder.prepare()
         if live {
             let d = UserDefaults.standard
             func saved<T: Decodable>(_ key: String) -> T? { d.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
@@ -248,7 +251,7 @@ struct Running: Equatable {
 
     func pose(builds: [Build], history: [PastInstall], running: Running? = nil, queue: [Build] = [], problem: String? = nil, phone: LinkedPhone? = nil) {
         signedIn = true; loaded = problem == nil; loadedAt = .now
-        self.builds = builds; self.history = history; self.running = running; self.queue = queue; self.problem = problem; self.phone = phone
+        self.builds = builds.enumerated().map { i, b in var b = b; b.place = i; return b }; self.history = history; self.running = running; self.queue = queue; self.problem = problem; self.phone = phone
         arrange()
     }
 }

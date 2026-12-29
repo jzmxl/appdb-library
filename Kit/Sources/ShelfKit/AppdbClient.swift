@@ -52,7 +52,8 @@ public struct AppdbClient: Sendable {
         for _ in 0..<80 {
             let reply = try await ask("get_ipas", ["start": "\(start)", "length": "\(Self.pageLength)"])
             guard case .list(let page) = reply["data"] else { throw AppdbError.unreadable }
-            let fresh = page.compactMap(Build.init).filter { seen.insert($0.id).inserted }
+            var fresh = page.compactMap(Build.init).filter { seen.insert($0.id).inserted }
+            for i in fresh.indices { fresh[i].place = found.count + i }
             found += fresh
             start += page.count
             if fresh.isEmpty { break }
@@ -63,6 +64,22 @@ public struct AppdbClient: Sendable {
 
     public func history() async throws -> [PastInstall] {
         try await ask("get_installation_history", ["start": "0", "length": "200"])["data"].items.compactMap(PastInstall.init)
+    }
+
+    /// The names and kinds of the fields appdb sends for a library app, for fault finding. Only dates are shown, nothing private.
+    public func shape() async throws -> [String] {
+        guard case .object(let o) = try await ask("get_ipas", ["start": "0", "length": "1"])["data"].items.first ?? .nothing else { return ["no apps"] }
+        return o.sorted { $0.key < $1.key }.map { k, v in
+            let dated = k.hasSuffix("_at") || k.contains("date") || k == "added"
+            switch v {
+            case .text(let t): return "\(k): text" + (dated ? " \(t)" : "")
+            case .number(let n): return "\(k): number" + (dated ? " \(Int(n))" : "")
+            case .flag: return "\(k): yes/no"
+            case .list: return "\(k): list"
+            case .object: return "\(k): group"
+            case .nothing: return "\(k): empty"
+            }
+        }
     }
 
     public func phone() async throws -> LinkedPhone { LinkedPhone(try await ask("get_configuration")["data"]) }

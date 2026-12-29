@@ -73,6 +73,11 @@ import SwiftUI
         case "failed": running = Running(build: games, stage: .failed("Your signing certificate has been revoked. Add a new one on appdb to carry on."))
         default: break
         }
+        if picture == "nodates" {
+            m.pose(builds: builds.map { b in var b = b; b.added = nil; return b }, history: history)
+            return m
+        }
+        if picture == "files" { try? FileManager.default.copyItem(at: sample(), to: Folder.url.appendingPathComponent("Sample Notes.ipa")) }
         if picture == "empty" { m.pose(builds: [], history: []); return m }
         m.pose(builds: picture == "offline" ? [] : builds, history: history, running: running, queue: queue, problem: picture == "offline" ? AppdbError.offline.localizedDescription : nil, phone: phone)
         m.usage = Usage(used: 139_500_000, limit: 2_000_000_000)
