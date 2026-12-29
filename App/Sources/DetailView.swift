@@ -33,6 +33,17 @@ struct DetailView: View {
                     small(model.extras.hidden.contains(id) ? "Show" : "Hide", model.extras.hidden.contains(id) ? "eye" : "eye.slash") { model.hide(id) }
                     small("Delete", "trash") { going = app.builds }
                 }
+                if app.state == .installed, let back = app.older.first(where: { $0.ticket != nil }) {
+                    Button("Go back to \(back.version == b.version || back.version.isEmpty ? "the upload before" : back.version)") { model.install(back); close() }.buttonStyle(Wide(quiet: true)).disabled(model.isBusy(back))
+                }
+                if !model.extras.collections.isEmpty {
+                    Menu {
+                        ForEach(model.extras.collections) { c in Button { model.put(id, in: c) } label: { Label(c.name, systemImage: c.apps.contains(id) ? "checkmark" : "rectangle.stack") } }
+                    } label: {
+                        HStack { Text("Collections"); Spacer(); Text(model.extras.collections.filter { $0.apps.contains(id) }.map(\.name).joined(separator: ", ")).foregroundColor(Look.soft).lineLimit(1); Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundColor(Look.soft) }
+                            .font(.subheadline).foregroundColor(.white).padding(.horizontal, 16).frame(minHeight: 48).panel()
+                    }
+                }
                 if let o = model.extras.options[app.id] { Text("Installs with your options" + (o.copyID.isEmpty ? "" : ", as copy \(o.copyID)") + ".").font(.footnote).foregroundColor(accent) }
 
                 VStack(spacing: 0) {
@@ -68,7 +79,7 @@ struct DetailView: View {
                 if app.installed != nil {
                     VStack(alignment: .leading, spacing: 4) {
                         Button("I've deleted this from my iPhone") { model.markRemoved(app) }.font(.subheadline).frame(minHeight: 44)
-                        Text("iPhone doesn't tell App Shelf when you delete something, so mark it here.").font(.footnote).foregroundColor(Look.soft)
+                        Text("iPhone doesn't tell App Installer when you delete something, so mark it here.").font(.footnote).foregroundColor(Look.soft)
                     }
                 }
             }

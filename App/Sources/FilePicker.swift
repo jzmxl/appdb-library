@@ -18,7 +18,6 @@ enum Signing {
     /// iOS's file picker finds the app by ID to hand the file over. When re-signing changed the ID it finds nothing,
     /// and Open does nothing. This gives the picker the ID that was really signed.
     static func fixPicker() {
-        NSLog("SHELF signed as %@, app id %@", identifier ?? "nil", Bundle.main.bundleIdentifier ?? "nil")
         let force = ProcessInfo.processInfo.arguments.contains("-forcefix")
         guard !done, let real = force ? Bundle.main.bundleIdentifier : identifier, !real.contains("*"), force || real != Bundle.main.bundleIdentifier else { return }
         done = true
@@ -27,8 +26,7 @@ enum Signing {
         guard let kind = NSClassFromString("DOCConfiguration"), let method = class_getInstanceMethod(kind, name) else { return }
         typealias Setter = @convention(c) (AnyObject, Selector, NSString?) -> Void
         let original = unsafeBitCast(method_getImplementation(method), to: Setter.self)
-        let fixed: @convention(block) (AnyObject, NSString?) -> Void = { me, was in NSLog("SHELF host was %@", was ?? "nil"); original(me, name, real as NSString) }
-        NSLog("SHELF picker fixed")
+        let fixed: @convention(block) (AnyObject, NSString?) -> Void = { me, _ in original(me, name, real as NSString) }
         method_setImplementation(method, imp_implementationWithBlock(fixed))
     }
 }
@@ -59,18 +57,18 @@ enum Signing {
     func documentPickerWasCancelled(_ c: UIDocumentPickerViewController) { done = nil }
 }
 
-/// App Shelf's own folder in the Files app. Anything put there can be installed without the picker.
+/// App Installer's own folder in the Files app. Anything put there can be installed without the picker.
 enum Folder {
     static let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
     static func prepare() {
         // Files only shows the folder once there is something in it.
         let note = url.appendingPathComponent("Put ipa files here.txt")
-        if !FileManager.default.fileExists(atPath: note.path) { try? Data("Move or copy .ipa files into this folder, then open App Shelf to install them.\n".utf8).write(to: note) }
+        if !FileManager.default.fileExists(atPath: note.path) { try? Data("Move or copy .ipa files into this folder, then open App Installer to install them.\n".utf8).write(to: note) }
     }
 
     static func waiting() -> [URL] {
-        ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension.lowercased() == "ipa" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []).filter { ["ipa", "zip"].contains($0.pathExtension.lowercased()) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 }
 
@@ -95,7 +93,7 @@ extension ShelfModel {
         return await withCheckedContinuation { done in
             item.loadFileRepresentation(forTypeIdentifier: kind) { url, _ in
                 // The file is only there until this returns.
-                guard let url, let to = try? Inbox.place(name.lowercased().hasSuffix(".ipa") ? name : name + ".ipa"), (try? FileManager.default.copyItem(at: url, to: to)) != nil else { return done.resume(returning: nil) }
+                guard let url, let to = try? Inbox.place(name.lowercased().hasSuffix(".ipa") || name.lowercased().hasSuffix(".zip") ? name : name + ".ipa"), (try? FileManager.default.copyItem(at: url, to: to)) != nil else { return done.resume(returning: nil) }
                 done.resume(returning: to)
             }
         }
@@ -104,7 +102,7 @@ extension ShelfModel {
     /// Facts that help find a fault. No login, email or app names.
     func faultFinding() async -> String {
         let info = Bundle.main.infoDictionary ?? [:]
-        var lines = ["App Shelf \(info["CFBundleShortVersionString"] ?? "") (\(info["CFBundleVersion"] ?? ""))", "iOS \(UIDevice.current.systemVersion)",
+        var lines = ["App Installer \(info["CFBundleShortVersionString"] ?? "") (\(info["CFBundleVersion"] ?? ""))", "iOS \(UIDevice.current.systemVersion)",
                      "App ID: \(Bundle.main.bundleIdentifier ?? "none")", "Signed as: \(Signing.identifier ?? "unknown")", "Apps: \(apps.count), uploads: \(builds.count), with a date: \(builds.filter { $0.added != nil }.count)"]
         if live { lines += ["Library fields:"] + ((try? await client.shape()) ?? ["couldn't ask appdb"]) }
         return lines.joined(separator: "\n")

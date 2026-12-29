@@ -15,7 +15,7 @@ struct Locked<Content: View>: View {
             if lock && (!open || phase == .background) {
                 VStack(spacing: 20) {
                     Image(systemName: "lock.fill").font(.largeTitle).foregroundColor(Look.soft)
-                    Text("App Shelf is locked").font(.title3.weight(.semibold))
+                    Text("App Installer is locked").font(.title3.weight(.semibold))
                     Button("Unlock", action: ask).buttonStyle(Pill())
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(Look.night.ignoresSafeArea())

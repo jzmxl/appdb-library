@@ -66,6 +66,18 @@ public struct AppdbClient: Sendable {
         try await ask("get_installation_history", ["start": "0", "length": "200"])["data"].items.compactMap(PastInstall.init)
     }
 
+    /// Goes further back, for statistics.
+    public func longHistory() async throws -> [PastInstall] {
+        var all: [PastInstall] = [], seen = Set<String>(), start = 0
+        for _ in 0..<10 {
+            let page = try await ask("get_installation_history", ["start": "\(start)", "length": "200"])["data"].items
+            let fresh = page.compactMap(PastInstall.init).filter { $0.uuid.isEmpty || seen.insert($0.uuid).inserted }
+            all += fresh; start += page.count
+            if fresh.isEmpty { break }
+        }
+        return all
+    }
+
     /// The names and kinds of the fields appdb sends for a library app, for fault finding. Only dates are shown, nothing private.
     public func shape() async throws -> [String] {
         guard case .object(let o) = try await ask("get_ipas", ["start": "0", "length": "1"])["data"].items.first ?? .nothing else { return ["no apps"] }
@@ -132,7 +144,7 @@ public struct AppdbClient: Sendable {
         let words = first["translated"].string.map(plainWords)
         if Self.signedOutCodes.contains(id) { throw AppdbError.signedOut("appdb no longer accepts this sign-in. Get a new code to carry on.") }
         if id == "ERROR_MAINTENANCE_MODE" { throw AppdbError.refused("appdb is down for maintenance. Try again later.") }
-        if id == "ERROR_MUST_UPGRADE" { throw AppdbError.refused("appdb has changed how apps connect to it, so App Shelf needs an update.") }
+        if id == "ERROR_MUST_UPGRADE" { throw AppdbError.refused("appdb has changed how apps connect to it, so App Installer needs an update.") }
         throw AppdbError.refused(words ?? "appdb said no without giving a reason.")
     }
 }

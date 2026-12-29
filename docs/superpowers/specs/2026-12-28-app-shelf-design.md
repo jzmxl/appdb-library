@@ -34,3 +34,12 @@ Asked for: install .ipa files from the phone's Files, and as many useful feature
 - **Order:** real libraries come without dates, but newest first. `Build.place` keeps appdb's order, and "Newest" uses only that. An older or unknown build is never offered as an update.
 - **File picker:** on a re-signed app, Open did nothing. `Signing.fixPicker` gives the picker the ID the app was really signed with, and the picker is asked for a copy. `PickerTest` goes through the real picker.
 - **Without the picker:** App Shelf's own folder in Files, and pasting a copied .ipa.
+
+## Version 3 (29 December 2026)
+
+Renamed App Installer with an original progress ring icon. The app ID and this repo keep their old names, so it updates in place.
+
+- **Progress:** `Track` times each step (download, upload, check, sign, install). Percentages are weighted by how long each step usually takes (`Guess`, learned from this phone's own log). iOS gives no progress for the last step, so that part is an estimate and says so.
+- **Statistics:** appdb's history plus this phone's log, matched by appdb's history id so nothing counts twice.
+- **Zips:** `Zip.extract` streams big files to disk and checks each checksum. Only the last part of a name is used.
+- **Clean-up:** off by default, never deletes the build that is installed.

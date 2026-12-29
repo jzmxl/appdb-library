@@ -5,14 +5,31 @@ import SwiftUI
 struct Upload: Identifiable, Equatable {
     enum Origin: Equatable { case file(URL), link(URL), release(String, Release) }
     enum Phase: Equatable { case waiting, fetching(Double), sending(Double), checking(String), done, failed(String) }
-    var id = AppdbClient.newJob()
+    var id = UUID().uuidString
     var name: String
     var info: IpaInfo?
     var origin: Origin
     var phase = Phase.waiting
     var installAfter: Bool
     var original: URL?
+    var track = Track([], bytes: 0)
+    /// Set while waiting to try again.
+    var retrying: String?
+    /// appdb's name for this upload. A new one is used for each try.
+    var job = AppdbClient.newJob()
     var isOver: Bool { switch phase { case .done, .failed: return true; default: return false } }
+
+    init(name: String, info: IpaInfo? = nil, origin: Origin, phase: Phase = .waiting, installAfter: Bool, original: URL? = nil) {
+        self.name = name; self.info = info; self.origin = origin; self.phase = phase; self.installAfter = installAfter; self.original = original
+        var kinds: [StepKind] = installAfter ? [.check, .sign, .install] : [.check]
+        var bytes = info?.bytes ?? 0
+        switch origin {
+        case .file: kinds.insert(.upload, at: 0)
+        case .release(_, let r): kinds.insert(contentsOf: [.download, .upload], at: 0); bytes = r.bytes
+        case .link: break
+        }
+        track = Track(kinds, bytes: bytes)
+    }
 }
 
 extension ShelfModel {
@@ -20,7 +37,7 @@ extension ShelfModel {
     func pick(_ urls: [URL]) async {
         guard signedIn else { note = "Sign in first, then open the file again."; return }
         reading = true
-        for u in urls { review.append(await Task.detached { Inbox.take(u) }.value) }
+        for u in urls { review += await Task.detached { Inbox.take(u) }.value }
         reading = false
     }
 
@@ -40,7 +57,7 @@ extension ShelfModel {
 
     func add(_ source: Source) {
         guard let r = source.latest, !uploads.contains(where: { !$0.isOver && $0.origin == .release(source.repo, r) }) else { return }
-        uploads.append(Upload(name: source.repo == me.repo ? "App Shelf" : String(source.repo.split(separator: "/").last ?? ""), origin: .release(source.repo, r), installAfter: true))
+        uploads.append(Upload(name: source.repo == me.repo ? "App Installer" : String(source.repo.split(separator: "/").last ?? ""), origin: .release(source.repo, r), installAfter: true))
         startSending()
     }
 
@@ -53,33 +70,68 @@ extension ShelfModel {
 
     func retry(_ u: Upload) {
         guard let i = uploads.firstIndex(where: { $0.id == u.id }) else { return }
-        uploads[i].id = AppdbClient.newJob(); uploads[i].phase = .waiting
+        let old = uploads[i]
+        uploads[i] = Upload(name: old.name, info: old.info, origin: old.origin, installAfter: old.installAfter, original: old.original)
         startSending()
     }
 
-    private func startSending() {
-        guard sending == nil, let u = uploads.first(where: { $0.phase == .waiting }) else { UIApplication.shared.isIdleTimerDisabled = false; return }
-        UIApplication.shared.isIdleTimerDisabled = true
+    var waitingUploads: [Upload] { uploads.filter { $0.phase == .waiting } }
+    func moveUploads(_ from: IndexSet, _ to: Int) {
+        var w = waitingUploads
+        w.move(fromOffsets: from, toOffset: to)
+        uploads = uploads.filter { $0.phase != .waiting } + w
+    }
+
+    func startSending() {
+        defer { stayAwake() }
+        guard sending == nil, !paused, let u = waitingUploads.first else { return }
         sending = Task {
             // Leaving the app gives an upload roughly another half a minute.
-            let extra = UIApplication.shared.beginBackgroundTask()
+            let grace = Grace()
             await send(u)
-            UIApplication.shared.endBackgroundTask(extra)
+            grace.end()
             guard !Task.isCancelled else { return }
             sending = nil
             startSending()
         }
     }
 
-    private func set(_ id: String, _ phase: Upload.Phase) { if !Task.isCancelled, let i = uploads.firstIndex(where: { $0.id == id }) { uploads[i].phase = phase } }
+    private func change(_ id: String, _ how: (inout Upload) -> Void) { if let i = uploads.firstIndex(where: { $0.id == id }) { how(&uploads[i]) } }
+
+    private func set(_ id: String, _ phase: Upload.Phase) {
+        guard !Task.isCancelled else { return }
+        change(id) { u in
+            u.phase = phase; u.retrying = nil
+            switch phase {
+            case .fetching: u.track.begin(.download)
+            case .sending: u.track.begin(.upload)
+            case .checking: u.track.begin(.check)
+            case .done: u.track.finish()
+            default: break
+            }
+        }
+    }
+
+    /// Tries again by itself when the connection drops, waiting a little longer each time.
+    private func steady<T>(_ id: String, _ work: () async throws -> T) async throws -> T {
+        for wait in [5, 15, 45] {
+            do { return try await work() }
+            catch let e as URLError where e.code != .cancelled && !Task.isCancelled {
+                change(id) { $0.retrying = "The connection dropped. Trying again in \(wait) seconds." }
+                try await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000)
+                change(id) { $0.retrying = nil; $0.track.restart(); $0.job = AppdbClient.newJob() }
+            }
+        }
+        return try await work()
+    }
 
     /// Progress comes from the network's own thread, sometimes late, so it may only move forward within its own step.
     private func progress(_ id: String, fetching: Bool) -> @Sendable (Double) -> Void {
         { [weak self] v in
             Task { @MainActor in
                 guard let self, let i = self.uploads.firstIndex(where: { $0.id == id }) else { return }
-                if fetching, case .fetching(let old) = self.uploads[i].phase, v > old { self.uploads[i].phase = .fetching(v) }
-                if !fetching, case .sending(let old) = self.uploads[i].phase, v > old { self.uploads[i].phase = .sending(v) }
+                if fetching, case .fetching(let old) = self.uploads[i].phase, v > old { self.uploads[i].phase = .fetching(v); self.uploads[i].track.report(v) }
+                if !fetching, case .sending(let old) = self.uploads[i].phase, v > old { self.uploads[i].phase = .sending(v); self.uploads[i].track.report(v) }
             }
         }
     }
@@ -92,21 +144,21 @@ extension ShelfModel {
             switch u.origin {
             case .link(let link):
                 set(u.id, .checking("appdb is downloading it"))
-                try await client.add(link: link, job: u.id)
+                try await client.add(link: link, job: u.job)
             case .file(let file):
                 try await push(file, u)
             case .release(_, let r):
                 set(u.id, .fetching(0))
                 let file = try Inbox.place(r.file)
                 defer { Inbox.remove(file) }
-                try await Line.shared.download(r.url, to: file, progress(u.id, fetching: true))
+                try await steady(u.id) { set(u.id, .fetching(0)); try await Line.shared.download(r.url, to: file, progress(u.id, fetching: true)) }
                 let info = try await Task.detached { try IpaFile.read(file) }.value
                 bundle = info.bundleID
-                if let i = uploads.firstIndex(where: { $0.id == u.id }) { uploads[i].info = info; uploads[i].name = info.name }
+                if let i = uploads.firstIndex(where: { $0.id == u.id }) { uploads[i].info = info; uploads[i].name = info.name; uploads[i].track.bytes = info.bytes }
                 try await push(file, u)
             }
             set(u.id, .checking("appdb is checking it"))
-            try await waitForCheck(u.id)
+            try await waitForCheck(u.id, uploads.first { $0.id == u.id }?.job ?? u.job)
             await refreshAnew()
             let new = builds.filter { !before.contains($0.id) && (bundle == nil || $0.bundleID == bundle) }.min { $0.place < $1.place }
             if case .release(let repo, let r) = u.origin { took(repo, r) }
@@ -114,35 +166,47 @@ extension ShelfModel {
             if let o = u.original { try? FileManager.default.removeItem(at: o); lookInFolder() }
             set(u.id, .done)
             if u.installAfter {
-                if let new { install(new) } else { note = "\(u.name) was accepted, but hasn't appeared in your library yet. Pull down to refresh in a moment." }
+                if let new {
+                    // One card for the whole trip: the install carries on from the upload's timings.
+                    carried[new.id] = uploads.first { $0.id == u.id }?.track
+                    uploads.removeAll { $0.id == u.id }
+                    install(new)
+                    return
+                } else { note = "\(u.name) was accepted, but hasn't appeared in your library yet. Pull down to refresh in a moment." }
             }
+            if let new { tidy(Self.key(new)) }
             let id = u.id
             Task { try? await Task.sleep(nanoseconds: 4_000_000_000); uploads.removeAll { $0.id == id } }
         } catch is CancellationError {
         } catch AppdbError.signedOut(let why) { signOut(because: why)
         } catch {
             if Task.isCancelled { return }
-            let known = error is AppdbError || error is NotAnApp
-            set(u.id, .failed(known ? error.localizedDescription : (error as? URLError) != nil ? "The connection dropped. Keep App Shelf open and try again." : error.localizedDescription))
+            let why = error is URLError ? "The connection keeps dropping. Keep App Installer open and try again." : error.localizedDescription
+            set(u.id, .failed(why))
+            if u.installAfter, let f = uploads.first(where: { $0.id == u.id }) {
+                log.append(LogEntry(name: f.name, bundleID: f.info?.bundleID ?? "", version: f.info?.version ?? "", bytes: f.track.bytes, took: f.track.took, error: why))
+            }
         }
     }
 
     private func push(_ file: URL, _ u: Upload) async throws {
-        set(u.id, .sending(0))
-        let body = try Inbox.place("body")
-        defer { Inbox.remove(body) }
         let c = client, id = u.id
-        let request = try await Task.detached { try c.prepareUpload(of: file, job: id, into: body) }.value
-        let (data, code) = try await upload(request, body, progress(id, fetching: false))
+        let (data, code) = try await steady(id) {
+            set(id, .sending(0))
+            let body = try Inbox.place("body"), job = uploads.first { $0.id == id }?.job ?? u.job
+            defer { Inbox.remove(body) }
+            let request = try await Task.detached { try c.prepareUpload(of: file, job: job, into: body) }.value
+            return try await upload(request, body, progress(id, fetching: false))
+        }
         try c.accept(data, code)
     }
 
-    private func waitForCheck(_ id: String) async throws {
+    private func waitForCheck(_ id: String, _ job: String) async throws {
         var lost = 0
         for _ in 0..<600 {
             try await Task.sleep(nanoseconds: 1_500_000_000)
             do {
-                guard let c = try await client.checks().first(where: { $0.id == id }) else { continue }
+                guard let c = try await client.checks().first(where: { $0.id == job }) else { continue }
                 lost = 0
                 if c.failed { throw AppdbError.refused(c.words) }
                 if c.finished { return }
@@ -156,7 +220,7 @@ extension ShelfModel {
 
     var myBuild: Int { Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0 }
     var selfUpdate: Source? { me.latest.flatMap { GitHub.buildNumber($0.tag) }.map { $0 > myBuild } == true ? me : nil }
-    /// Releases you haven't fetched yet, App Shelf's own first.
+    /// Releases you haven't fetched yet, App Installer's own first.
     var news: [Source] { [selfUpdate].compactMap { $0 } + extras.sources.filter { $0.hasNew && $0.taken != nil } }
 
     private func took(_ repo: String, _ r: Release) { if let i = extras.sources.firstIndex(where: { $0.repo == repo }) { extras.sources[i].taken = r.tag } }
@@ -196,7 +260,7 @@ extension ShelfModel {
         Alerts.scheduleCheck()
         await checkSources()
         for s in extras.sources where s.hasNew && s.taken != nil && s.told != s.latest?.tag {
-            Alerts.say("New build of \(s.repo.split(separator: "/").last ?? "")", "\(s.latest?.tag ?? "") is out on GitHub. Open App Shelf to install it.", id: s.id)
+            Alerts.say("New build of \(s.repo.split(separator: "/").last ?? "")", "\(s.latest?.tag ?? "") is out on GitHub. Open App Installer to install it.", id: s.id)
             if let i = extras.sources.firstIndex(where: { $0.repo == s.repo }) { extras.sources[i].told = s.latest?.tag }
         }
     }

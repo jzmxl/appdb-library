@@ -5,6 +5,14 @@ struct Running: Equatable {
     var build: Build
     var stage: InstallStage
     var started: StartedInstall?
+    var track = Track([.sign, .install], bytes: 0)
+}
+
+/// Asks iOS for a little time to finish after you leave the app, and hands it back before iOS loses patience.
+@MainActor final class Grace {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init() { id = UIApplication.shared.beginBackgroundTask { [weak self] in self?.end() } }
+    func end() { if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid } }
 }
 
 @MainActor final class ShelfModel: ObservableObject {
@@ -25,15 +33,23 @@ struct Running: Equatable {
     // Installing
     @Published var running: Running?
     @Published var queue: [Build] = []
+    @Published var paused = false
+    /// Every install timed on this phone. Used for statistics and time estimates.
+    @Published var log: [LogEntry] = [] { didSet { guess = Guess(log); if live, log != oldValue { Self.saveLog(log) } } }
+    private(set) var guess = Guess()
+    @Published var longHistory: [PastInstall]?
+    /// Timings of an upload, handed on to the install that follows it.
+    var carried: [Int: Track] = [:]
+    private var prompted = false
     // Adding
     @Published var review: [Candidate] = []
     @Published var uploads: [Upload] = []
     @Published var reading = false
-    /// .ipa files sitting in App Shelf's own folder.
+    /// .ipa files sitting in App Installer's own folder.
     @Published var inFolder: [URL] = []
     // Yours
     @Published var extras = Extras() { didSet { if live, extras != oldValue { UserDefaults.standard.set(try? JSONEncoder().encode(extras), forKey: "extras") } } }
-    /// App Shelf's own releases.
+    /// App Installer's own releases.
     @Published var me = Source(repo: "jzmxl/appdb-library")
     @Published var checkingSources = false
     @Published var sourceProblems: [String: String] = [:]
@@ -46,7 +62,8 @@ struct Running: Equatable {
     let upload: @Sendable (URLRequest, URL, @escaping @Sendable (Double) -> Void) async throws -> (Data, Int)
     private let transport: AppdbClient.Transport
     private var loadedAt = Date.distantPast
-    private var own: [String: InstallRecord] = [:], ignoring: Set<String> = []
+    private var own: [String: InstallRecord] = [:]
+    private(set) var ignoring: Set<String> = []
     private var job: Task<Void, Never>?
 
     init(live: Bool = true, transport: @escaping AppdbClient.Transport = { try await Line.shared.send($0) },
@@ -62,7 +79,23 @@ struct Running: Equatable {
             own = saved("own") ?? [:]
             extras = saved("extras") ?? Extras()
             ignoring = Set(d.stringArray(forKey: "ignoring") ?? [])
+            log = (try? JSONDecoder().decode([LogEntry].self, from: Data(contentsOf: Self.logFile))) ?? []
+            guess = Guess(log)
         }
+    }
+
+    // MARK: Statistics
+
+    private static let logFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("installs.json")
+    private static func saveLog(_ log: [LogEntry]) {
+        try? FileManager.default.createDirectory(at: logFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(Array(log.suffix(2000))).write(to: logFile, options: .atomic)
+    }
+    var deeds: [LogEntry] { Stats.deeds(history: longHistory ?? history, log: log, ignoring: ignoring) }
+    func loadLongHistory() async { if live, let all = try? await client.longHistory() { longHistory = all } }
+
+    private func note(_ r: Running, error: String? = nil) {
+        log.append(LogEntry(history: r.started?.history, name: r.build.name, bundleID: r.build.bundleID, version: r.build.version, bytes: r.build.bytes, took: r.track.took, error: error))
     }
 
     // MARK: Login
@@ -83,7 +116,7 @@ struct Running: Equatable {
         job?.cancel(); job = nil; sending?.cancel(); sending = nil
         if live { Keychain.write(nil) }
         client.token = nil
-        signedIn = false; signInNote = note; loaded = false; problem = nil; phone = nil; usage = nil; active = []; running = nil; queue = []; uploads = []; review = []
+        signedIn = false; signInNote = note; loaded = false; problem = nil; phone = nil; usage = nil; active = []; running = nil; queue = []; uploads = []; review = []; carried = [:]; longHistory = nil; paused = false
         apps = []; builds = []; history = []; own = [:]; ignoring = []; loadedAt = .distantPast
         save()
     }
@@ -167,8 +200,22 @@ struct Running: Equatable {
         do { try await client.clearQueue(); note = "Done. Anything stuck at appdb has been cleared." } catch { note = error.localizedDescription }
     }
 
+    /// Deletes uploads past the number you chose to keep. Off unless you turn it on.
+    func tidy(_ id: String) {
+        guard let app = apps.first(where: { $0.id == id }) else { return }
+        let extra = Shelf.surplus(app, keep: extras.keep)
+        if !extra.isEmpty { Task { await delete(extra) } }
+    }
+
     // MARK: Yours
 
+    func put(_ id: String, in set: AppSet) { if let i = extras.collections.firstIndex(where: { $0.id == set.id }), extras.collections[i].apps.remove(id) == nil { extras.collections[i].apps.insert(id) } }
+    func makeCollection(_ name: String, with id: String? = nil) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        if let i = extras.collections.firstIndex(where: { $0.name.lowercased() == n.lowercased() }) { if let id { extras.collections[i].apps.insert(id) } }
+        else { extras.collections.append(AppSet(name: n, apps: id.map { [$0] } ?? [])) }
+    }
     func pin(_ id: String) { if extras.pinned.remove(id) == nil { extras.pinned.insert(id) } }
     func hide(_ id: String) { if extras.hidden.remove(id) == nil { extras.hidden.insert(id) } }
 
@@ -179,17 +226,40 @@ struct Running: Equatable {
     func install(_ build: Build) {
         guard !isBusy(build) else { return }
         queue.append(build)
+        if !paused, running == nil || running?.stage.isOver == true { next() }
+    }
+
+    var updatable: [ShelfApp] { apps.filter { $0.hasUpdate && $0.newest.ticket != nil && !extras.hidden.contains($0.id) && !isBusy($0.newest) } }
+
+    /// The app being installed finishes. Nothing new starts until you resume.
+    func setPaused(_ on: Bool) {
+        paused = on
+        guard !on else { return }
+        startSending()
         if running == nil || running?.stage.isOver == true { next() }
     }
 
-    func unqueue(_ build: Build) { queue.removeAll { $0.id == build.id } }
+    var waitingSeconds: Double {
+        queue.reduce(0) { $0 + guess.seconds(.sign, $1.bytes) + guess.seconds(.install, $1.bytes) }
+            + waitingUploads.reduce(0) { t, u in u.track.kinds.reduce(t) { $0 + guess.seconds($1, u.track.bytes) } }
+    }
+
+    func stayAwake() { UIApplication.shared.isIdleTimerDisabled = sending != nil || running?.stage.isOver == false }
 
     private func next() {
         job?.cancel()
-        guard !queue.isEmpty else { running = nil; return }
+        defer { stayAwake() }
+        guard !queue.isEmpty, !paused else { running = nil; return }
         let wanted = queue.removeFirst()
-        running = Running(build: wanted, stage: .asking)
-        job = Task { [weak self] in await self?.run(wanted) }
+        var track = carried.removeValue(forKey: wanted.id) ?? Track([.sign, .install], bytes: wanted.bytes)
+        track.begin(.sign)
+        prompted = false
+        running = Running(build: wanted, stage: .asking, track: track)
+        job = Task { [weak self] in
+            let grace = Grace()
+            await self?.run(wanted)
+            grace.end()
+        }
     }
 
     private func run(_ wanted: Build) async {
@@ -206,25 +276,43 @@ struct Running: Equatable {
         running?.build = build
         running?.stage = stage
         switch stage {
-        case .ready: showPrompt()
+        case .ready:
+            running?.track.begin(.install)
+            if UIApplication.shared.applicationState == .background { tell("\(build.name) is ready", "Open App Installer to install it.") } else { showPrompt() }
         case .pushed, .done:
+            running?.track.finish()
+            if let r = running { note(r) }
             record(build)
+            tidy(Self.key(build))
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             job = Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if !Task.isCancelled { next() } }
-        case .failed:
+        case .failed(let why):
+            if let r = running { note(r, error: why) }
             leaveOut()
+            tell("\(build.name) didn't install", why)
             UINotificationFeedbackGenerator().notificationOccurred(.error)
         default: break
         }
+        stayAwake()
     }
+
+    private func tell(_ title: String, _ words: String) { if live, Alerts.on, UIApplication.shared.applicationState == .background { Alerts.say(title, words, id: "install") } }
+
+    /// iOS can only ask you to install while the app is open.
+    func cameBack() { if !prompted { showPrompt() } }
 
     func showPrompt() {
         guard live, case .ready(let prompt) = running?.stage else { return }
+        prompted = true
         UIApplication.shared.open(prompt)
     }
 
     /// iOS doesn't always report back, so you can say it worked.
-    func itInstalled() { if let b = running?.build { record(b) }; next() }
+    func itInstalled() {
+        running?.track.finish()
+        if let r = running { note(r); record(r.build); tidy(Self.key(r.build)) }
+        next()
+    }
 
     /// Stops the current install, or clears a finished one, and moves on.
     func dismiss() {

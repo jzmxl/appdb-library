@@ -1,4 +1,4 @@
-# App Shelf
+# App Installer
 
 An iPhone app that shows your own appdb personal library and installs apps from it. Not made by or connected with appdb.
 
@@ -7,4 +7,4 @@ An iPhone app that shows your own appdb personal library and installs apps from 
 
 Your login is kept in the iPhone's Keychain. Nothing personal is in this repo.
 
-Every push to `main` builds an unsigned `AppShelf.ipa` and puts it under Releases. Sign it with your own certificate to install it.
+Every push to `main` builds an unsigned `AppInstaller.ipa` and puts it under Releases. Sign it with your own certificate to install it.

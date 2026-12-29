@@ -5,7 +5,7 @@ struct SettingsView: View {
     var start: String?
     @EnvironmentObject private var model: ShelfModel
     @Environment(\.dismiss) private var close
-    @AppStorage("accent") private var accent = Accent.mint
+    @AppStorage("accent") private var accent = Accent.sky
     @AppStorage("lock") private var lock = false
     @AppStorage("alerts") private var alerts = false
     @State private var path: [String] = []
@@ -46,16 +46,16 @@ struct SettingsView: View {
                     Toggle("Notifications", isOn: Binding { alerts } set: { on in
                         Task {
                             alerts = on ? await Alerts.allow() : false
-                            if on && !alerts { model.note = "Notifications are off for App Shelf. Turn them on in the iPhone's Settings app." }
+                            if on && !alerts { model.note = "Notifications are off for App Installer. Turn them on in the iPhone's Settings app." }
                             Alerts.remind(plusUntil: model.phone?.plusUntil)
                         }
                     })
-                } header: { Text("App Shelf") } footer: { Text("Notifications tell you about new GitHub releases, and when PLUS has a week left. iOS decides how often App Shelf can check.") }
+                } header: { Text("App Installer") } footer: { Text("Notifications tell you about new GitHub releases, and when PLUS has a week left. iOS decides how often App Installer can check.") }
                     .listRowBackground(Look.card)
                 Section {
                     if let backup { ShareLink("Save a backup", item: backup) }
                     Button("Load a backup") { FilePicker.shared.show([.json], many: false) { if let u = $0.first { load(u) } } }
-                } footer: { Text("Holds your pins, notes, hidden apps, install options and GitHub repos. Your login is never in it.") }
+                } footer: { Text("Holds your pins, notes, collections, hidden apps, install options and GitHub repos. Your login is never in it.") }
                     .listRowBackground(Look.card)
                 Section {
                     Button(copied ? "Copied" : "Copy details for fault finding") { Task { UIPasteboard.general.string = await model.faultFinding(); copied = true } }
@@ -80,14 +80,14 @@ struct SettingsView: View {
     }
 
     private func writeBackup() {
-        let u = FileManager.default.temporaryDirectory.appendingPathComponent("App Shelf backup.json")
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("App Installer backup.json")
         backup = (try? JSONEncoder().encode(model.extras).write(to: u)) == nil ? nil : u
     }
 
     private func load(_ url: URL) {
         let ok = url.startAccessingSecurityScopedResource()
         defer { if ok { url.stopAccessingSecurityScopedResource() } }
-        guard let d = try? Data(contentsOf: url), let e = try? JSONDecoder().decode(Extras.self, from: d) else { model.note = "That isn't an App Shelf backup."; return }
+        guard let d = try? Data(contentsOf: url), let e = try? JSONDecoder().decode(Extras.self, from: d) else { model.note = "That isn't an App Installer backup."; return }
         model.extras.merge(e)
         model.note = "Backup loaded."
     }

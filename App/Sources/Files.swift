@@ -10,7 +10,7 @@ struct Candidate: Identifiable, Equatable {
     var file: URL
     var info: IpaInfo?
     var problem: String?
-    /// Set when it came from App Shelf's own folder, so it can be tidied away once appdb has it.
+    /// Set when it came from App Installer's own folder, so it can be tidied away once appdb has it.
     var original: URL?
 }
 
@@ -26,7 +26,7 @@ enum Inbox {
     static func remove(_ file: URL?) { if let file, file.path.contains("/inbox/") { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
 
     /// Copies a picked file in. Works for iCloud Drive too, which downloads it first.
-    static func take(_ url: URL) -> Candidate {
+    static func take(_ url: URL) -> [Candidate] {
         let allowed = url.startAccessingSecurityScopedResource()
         defer { if allowed { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -36,21 +36,25 @@ enum Inbox {
                 do { try FileManager.default.copyItem(at: u, to: copy) } catch { failed = error }
             }
             if let e = fault ?? failed { throw e }
-            // "Open in App Shelf" leaves a copy behind in Documents/Inbox.
+            // "Open in App Installer" leaves a copy behind in Documents/Inbox.
             // The picker and paste leave one too.
             if url.path.contains("/Documents/Inbox/") || url.path.contains("-Inbox/") || url.path.contains("/tmp/inbox/") { try? FileManager.default.removeItem(at: url) }
-            var c = check(copy)
-            if url.deletingLastPathComponent().standardizedFileURL == Folder.url.standardizedFileURL { c.original = url }
-            return c
-        } catch { return Candidate(file: url, problem: "iOS wouldn't hand this file over. In Files, move it into On My iPhone, App Shelf, then come back here.") }
+            var found = open(copy)
+            if found.count == 1, url.deletingLastPathComponent().standardizedFileURL == Folder.url.standardizedFileURL { found[0].original = url }
+            return found
+        } catch { return [Candidate(file: url, problem: "iOS wouldn't hand this file over. In Files, move it into On My iPhone, App Installer, then come back here.")] }
+    }
+
+    /// An .ipa as it is, or every .ipa inside a .zip.
+    static func open(_ copy: URL) -> [Candidate] {
+        if let info = try? IpaFile.read(copy) { return [Candidate(file: copy, info: info)] }
+        defer { remove(copy) }
+        do { return try IpaFile.unwrap(copy) { try place("x").deletingLastPathComponent() }.map(check) }
+        catch { return [Candidate(file: copy, problem: copy.pathExtension.lowercased() == "zip" ? "There's no working .ipa inside this zip." : error.localizedDescription)] }
     }
 
     static func check(_ copy: URL) -> Candidate {
-        do { return Candidate(file: copy, info: try IpaFile.read(copy)) }
-        catch {
-            remove(copy)
-            return Candidate(file: copy, problem: copy.pathExtension.lowercased() == "zip" ? "This is a zip. Tap it in the Files app to unpack it, then pick the .ipa inside." : error.localizedDescription)
-        }
+        do { return Candidate(file: copy, info: try IpaFile.read(copy)) } catch { remove(copy); return Candidate(file: copy, problem: error.localizedDescription) }
     }
 }
 

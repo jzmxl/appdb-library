@@ -16,27 +16,33 @@ struct LibraryView: View {
     /// Apps ticked in Select mode. Nil when not selecting.
     @State private var ticked: Set<String>?
     @State private var going: [Build] = []
+    @State private var collection: UUID?
+    /// The collection being named. A nil target makes a new one.
+    @State private var naming = false
+    @State private var renaming: AppSet?
+    @State private var forApp: String?
+    @State private var typed = ""
 
     private enum Sheet: Identifiable, Equatable {
-        case app(String), settings(String?), review, link, sources
-        var id: String { "\(self)" }
+        case app(String), settings(String?), review, link, sources, stats, queue, notes(Source)
+        var id: String { if case .notes(let s) = self { return "notes" + s.id }; return "\(self)" }
     }
 
-    private var all: [ShelfApp] { Shelf.show(model.apps, order: order, search: search, filter: filter, pinned: model.extras.pinned, hidden: model.extras.hidden) }
-    private var fresh: [ShelfApp] { search.isEmpty && filter == .all && ticked == nil ? Shelf.show(model.apps, order: .newest, filter: .updates, hidden: model.extras.hidden) : [] }
-    private var ready: [ShelfApp] { fresh.filter { $0.newest.ticket != nil && !model.isBusy($0.newest) } }
+    private var all: [ShelfApp] { Shelf.show(model.apps, order: order, search: search, filter: filter, pinned: model.extras.pinned, hidden: model.extras.hidden, in: model.extras.collections.first { $0.id == collection }?.apps) }
+    private var fresh: [ShelfApp] { search.isEmpty && filter == .all && collection == nil && ticked == nil ? Shelf.show(model.apps, order: .newest, filter: .updates, hidden: model.extras.hidden) : [] }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    if let running = model.running { ProgressCard(running: running, waiting: model.queue) }
-                    ForEach(model.uploads) { UploadCard(upload: $0) }
+                    if let running = model.running { RunningCard(running: running) }
+                    ForEach(model.uploads.filter { $0.phase != .waiting }) { UploadCard(upload: $0) }
+                    if !model.queue.isEmpty || !model.waitingUploads.isEmpty { WaitingRow { sheet = .queue } }
                     if model.reading { HStack(spacing: 12) { ProgressView(); Text("Opening your file") }.padding(16).frame(maxWidth: .infinity, alignment: .leading).panel() }
                     if !model.inFolder.isEmpty && model.uploads.isEmpty {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("In your App Shelf folder").font(.headline)
+                                Text("In your App Installer folder").font(.headline)
                                 Text(model.inFolder.map(\.lastPathComponent).joined(separator: ", ")).font(.footnote).foregroundColor(Look.soft).lineLimit(2)
                             }
                             Spacer(minLength: 0)
@@ -64,6 +70,9 @@ struct LibraryView: View {
             case .review: ReviewView()
             case .link: LinkView()
             case .sources: SourcesView()
+            case .stats: StatsView()
+            case .queue: QueueView()
+            case .notes(let s): NotesView(source: s)
             }
         }
         .confirmationDialog("Delete \(going.count == 1 ? going[0].name : "\(Set(going.map(\.bundleID)).count) apps") from appdb?", isPresented: Binding { !going.isEmpty } set: { if !$0 { going = [] } }, titleVisibility: .visible) {
@@ -80,7 +89,15 @@ struct LibraryView: View {
             await model.checkSources(ifOlderThan: 900)
         }
         .onAppear { model.lookInFolder() }
-        .onChange(of: phase) { if $0 == .active { model.lookInFolder() } }
+        .alert(renaming == nil ? "New collection" : "Rename collection", isPresented: $naming) {
+            TextField("Name", text: $typed)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                if let r = renaming { if let i = model.extras.collections.firstIndex(where: { $0.id == r.id }), !typed.trimmingCharacters(in: .whitespaces).isEmpty { model.extras.collections[i].name = typed } }
+                else { model.makeCollection(typed, with: forApp) }
+            }
+        }
+        .onChange(of: phase) { if $0 == .active { model.lookInFolder(); model.cameBack() } }
         .onChange(of: phase) { if $0 == .active, model.loaded, model.running == nil, model.uploads.isEmpty, model.live { Task { await model.refresh(); await model.checkSources(ifOlderThan: 3600) } } }
     }
 
@@ -97,8 +114,10 @@ struct LibraryView: View {
                     Button { sheet = .link } label: { Label("Add from a link", systemImage: "link") }
                     Button { sheet = .sources } label: { Label("GitHub releases", systemImage: "shippingbox") }
                     Divider()
+                    Button { name(nil) } label: { Label("New collection", systemImage: "rectangle.stack.badge.plus") }
                     Button { ticked = [] } label: { Label("Select apps", systemImage: "checkmark.circle") }
                 } label: { Image(systemName: "plus") }.accessibilityLabel("Add apps")
+                Button { sheet = .stats } label: { Image(systemName: "chart.bar") }.accessibilityLabel("Statistics")
                 Button { sheet = .settings(nil) } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
             }
         }
@@ -122,8 +141,9 @@ struct LibraryView: View {
                 ForEach(model.news) { s in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(s.repo == model.me.repo ? "App Shelf" : String(s.repo.split(separator: "/").last ?? "")).font(.body.weight(.semibold))
+                            Text(s.repo == model.me.repo ? "App Installer" : String(s.repo.split(separator: "/").last ?? "")).font(.body.weight(.semibold))
                             Text([s.latest?.tag ?? "", s.latest.map { Look.size($0.bytes) } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")).font(.footnote).foregroundColor(Look.soft)
+                            if s.latest?.notes != nil { Button("What's new") { sheet = .notes(s) }.font(.footnote).frame(minHeight: 32) }
                         }
                         Spacer()
                         Button("Update") { model.add(s) }.buttonStyle(Pill()).disabled(model.uploads.contains { !$0.isOver && $0.origin == s.latest.map { r in .release(s.repo, r) } })
@@ -140,7 +160,7 @@ struct LibraryView: View {
                     HStack {
                         Text("New since you installed").font(.title3.weight(.semibold))
                         Spacer()
-                        if ready.count > 1 { Button("Update all") { ready.forEach { model.install($0.newest) } }.font(.subheadline.weight(.semibold)).frame(minHeight: 44) }
+                        if model.updatable.count > 1 { Button("Update all") { model.updatable.forEach { model.install($0.newest) } }.font(.subheadline.weight(.semibold)).frame(minHeight: 44) }
                     }
                     ForEach(fresh) { row($0) }
                 }
@@ -148,7 +168,7 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(filter == .all ? "All apps" : filter.rawValue).font(.title3.weight(.semibold))
+                        Text(model.extras.collections.first { $0.id == collection }?.name ?? (filter == .all ? "All apps" : filter.rawValue)).font(.title3.weight(.semibold))
                         Text(summary).font(.footnote).foregroundColor(Look.soft)
                     }
                     Spacer()
@@ -182,7 +202,7 @@ struct LibraryView: View {
             case .updates: blank("Everything is up to date", "New builds show up here.")
             case .missing: blank("Everything is installed", "Every app in your library has been installed.")
             case .pinned: blank("Nothing pinned", "Hold an app and tap Pin to keep it at the front.")
-            default: blank("Nothing here", "Hidden apps are under the Hidden filter.")
+            default: collection == nil ? blank("Nothing here", "Hidden apps are under the Hidden filter.") : blank("Nothing in here yet", "Hold an app, then tap Collections to add it.")
             }
         }
     }
@@ -203,7 +223,14 @@ struct LibraryView: View {
                 }
                 .accessibilityLabel("Sorted by \(order.rawValue)")
                 ForEach(ShelfFilter.allCases, id: \.self) { f in
-                    if f != .hidden || !model.extras.hidden.isEmpty { chip(f.rawValue, on: filter == f) { filter = f } }
+                    if f != .hidden || !model.extras.hidden.isEmpty { chip(f.rawValue, on: collection == nil && filter == f) { filter = f; collection = nil } }
+                }
+                ForEach(model.extras.collections) { c in
+                    chip(c.name, on: collection == c.id) { collection = collection == c.id ? nil : c.id; filter = .all }
+                        .contextMenu {
+                            Button { renaming = c; forApp = nil; typed = c.name; naming = true } label: { Label("Rename", systemImage: "pencil") }
+                            Button(role: .destructive) { if collection == c.id { collection = nil }; model.extras.collections.removeAll { $0.id == c.id } } label: { Label("Delete collection", systemImage: "trash") }
+                        }
                 }
             }
         }
@@ -225,6 +252,10 @@ struct LibraryView: View {
         if app.newest.ticket != nil { Button { model.install(app.newest) } label: { Label(app.hasUpdate ? "Update" : app.installed == nil ? "Install" : "Reinstall", systemImage: "arrow.down.circle") } }
         Button { model.pin(app.id) } label: { let on = model.extras.pinned.contains(app.id); Label(on ? "Unpin" : "Pin", systemImage: on ? "pin.slash" : "pin") }
         Button { model.hide(app.id) } label: { let on = model.extras.hidden.contains(app.id); Label(on ? "Show" : "Hide", systemImage: on ? "eye" : "eye.slash") }
+        Menu {
+            ForEach(model.extras.collections) { c in Button { model.put(app.id, in: c) } label: { Label(c.name, systemImage: c.apps.contains(app.id) ? "checkmark" : "rectangle.stack") } }
+            Button { name(app.id) } label: { Label("New collection", systemImage: "plus") }
+        } label: { Label("Collections", systemImage: "rectangle.stack") }
         Button { ticked = [app.id] } label: { Label("Select", systemImage: "checkmark.circle") }
         Button(role: .destructive) { going = app.builds } label: { Label("Delete", systemImage: "trash") }
     }
@@ -303,6 +334,8 @@ struct LibraryView: View {
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).panel()
     }
 
+    private func name(_ app: String?) { renaming = nil; forApp = app; typed = ""; naming = true }
+
     /// Runs whatever you picked by holding the Home Screen icon.
     private func shortcut() {
         guard let what = Hooks.waiting, model.signedIn else { return }
@@ -311,7 +344,8 @@ struct LibraryView: View {
         switch what {
         case "files": model.pickFiles()
         case "github": sheet = .sources
-        case "update": if ready.isEmpty { model.note = "Everything is up to date." } else { ready.forEach { model.install($0.newest) } }
+        case "stats": sheet = .stats
+        case "update": if model.updatable.isEmpty { model.note = "Everything is up to date." } else { model.updatable.forEach { model.install($0.newest) } }
         default: break
         }
     }
@@ -324,6 +358,8 @@ struct LibraryView: View {
         case "settings": sheet = .settings(nil)
         case "storage", "activity": sheet = .settings(picture)
         case "sources": sheet = .sources
+        case "stats": sheet = .stats
+        case "queue": sheet = .queue
         case "link": sheet = .link
         case "missing": filter = .missing
         case "select": ticked = ["uk.co.jzmxl.games", "sample.tickets"]
@@ -345,59 +381,5 @@ struct InstallPill: View {
             Button(app.hasUpdate ? "Update" : app.installed == nil ? "Install" : "Reinstall") { model.install(app.newest) }
                 .buttonStyle(Pill(quiet: app.state == .installed)).accessibilityLabel("\(app.hasUpdate ? "Update" : app.installed == nil ? "Install" : "Reinstall") \(app.newest.name)")
         }
-    }
-}
-
-struct ProgressCard: View {
-    var running: Running
-    var waiting: [Build]
-    @EnvironmentObject private var model: ShelfModel
-    @Environment(\.accent) private var accent
-
-    private var words: (String, String, Double) {
-        switch running.stage {
-        case .asking: return ("Asking appdb", "Step 1 of 3", 0.12)
-        case .signing: return ("appdb is signing it", "Step 2 of 3. Big apps can take a few minutes.", 0.5)
-        case .ready: return ("Tap Install when iPhone asks", "Step 3 of 3. It then appears on your Home Screen.", 0.85)
-        case .pushed: return ("Sent to your iPhone", "appdb is installing it for you.", 1)
-        case .done: return ("Installed", "It's on your Home Screen.", 1)
-        case .failed(let why): return ("Didn't install", why, 0)
-        }
-    }
-    private var failed: Bool { if case .failed = running.stage { return true }; return false }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                Icon(build: running.build, side: 52)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(running.build.name).font(.headline).lineLimit(1)
-                    Text(words.0).font(.subheadline.weight(.medium)).foregroundColor(failed ? Look.coral : accent)
-                    Text(words.1).font(.footnote).foregroundColor(Look.soft).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Button { model.dismiss() } label: { Image(systemName: "xmark").font(.subheadline.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).foregroundColor(Look.soft).accessibilityLabel(running.stage.isOver ? "Close" : "Cancel install").padding(-8)
-            }
-            if !failed {
-                Bar(value: words.2)
-            }
-            if failed { Button("Try again") { model.tryAgain() }.buttonStyle(Pill()) }
-            if case .ready = running.stage {
-                HStack(spacing: 8) {
-                    Button("Ask again") { model.showPrompt() }.buttonStyle(Pill())
-                    Button("It installed") { model.itInstalled() }.buttonStyle(Pill(quiet: true))
-                }
-            }
-            ForEach(waiting) { b in
-                HStack(spacing: 10) {
-                    Icon(build: b, side: 28)
-                    Text("Next: \(b.name)").font(.footnote).foregroundColor(Look.soft).lineLimit(1)
-                    Spacer()
-                    Button("Remove") { model.unqueue(b) }.font(.footnote).frame(minHeight: 44)
-                }
-            }
-        }
-        .padding(16).background(failed ? Look.card : Look.pine, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }

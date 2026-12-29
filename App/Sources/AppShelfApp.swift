@@ -4,7 +4,7 @@ import SwiftUI
 @main struct AppShelfApp: App {
     @UIApplicationDelegateAdaptor private var hooks: Hooks
     @StateObject private var model: ShelfModel
-    @AppStorage("accent") private var accent = Accent.mint
+    @AppStorage("accent") private var accent = Accent.sky
     @Environment(\.scenePhase) private var phase
     private let picture: String?
 
@@ -35,6 +35,7 @@ import SwiftUI
 final class Hooks: NSObject, UIApplicationDelegate {
     static var waiting: String?
     static let arrived = Notification.Name("shortcut")
+    static func fire(_ what: String) { waiting = what; NotificationCenter.default.post(name: arrived, object: nil) }
 
     func application(_ a: UIApplication, configurationForConnecting s: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         if let item = options.shortcutItem { Self.waiting = item.type }
@@ -44,8 +45,7 @@ final class Hooks: NSObject, UIApplicationDelegate {
     }
     final class Scene: NSObject, UIWindowSceneDelegate {
         func windowScene(_ w: UIWindowScene, performActionFor item: UIApplicationShortcutItem) async -> Bool {
-            Hooks.waiting = item.type
-            NotificationCenter.default.post(name: Hooks.arrived, object: nil)
+            Hooks.fire(item.type)
             return true
         }
     }

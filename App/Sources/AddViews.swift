@@ -32,7 +32,7 @@ struct ReviewView: View {
                         Button("Install") { model.addReviewed(install: true) }.buttonStyle(Wide())
                         Button("Only add to my library") { model.addReviewed(install: false) }.buttonStyle(Wide(quiet: true))
                     }
-                    Text("The file goes to your private appdb library, appdb signs it, then your iPhone asks to install it. Keep App Shelf open while it uploads.").font(.footnote).foregroundColor(Look.soft)
+                    Text("The file goes to your private appdb library, appdb signs it, then your iPhone asks to install it. Keep App Installer open while it uploads.").font(.footnote).foregroundColor(Look.soft)
                 } else { Button("Close") { model.dropReview() }.buttonStyle(Wide(quiet: true)) }
             }
             .padding(20).padding(.top, 14).frame(maxWidth: 560).frame(maxWidth: .infinity)
@@ -58,40 +58,6 @@ struct FileIcon: View {
         if let d = info?.icon, let i = UIImage(data: d) {
             Image(uiImage: i).resizable().scaledToFill().frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: side * 0.225, style: .continuous)).accessibilityHidden(true)
         } else { Icon(build: Build(id: 0, name: info?.name ?? "?", bundleID: "", version: ""), side: side) }
-    }
-}
-
-struct UploadCard: View {
-    var upload: Upload
-    @EnvironmentObject private var model: ShelfModel
-    @Environment(\.accent) private var accent
-
-    private var words: (String, Double?) {
-        switch upload.phase {
-        case .waiting: return ("Waiting its turn", 0)
-        case .fetching(let v): return ("Downloading from GitHub, \(Int(v * 100))%", v * 0.4)
-        case .sending(let v): return ("Sending to appdb, \(Int(v * 100))%", v * 0.85)
-        case .checking(let w): return (w, 0.92)
-        case .done: return ("In your library", 1)
-        case .failed(let w): return (w, nil)
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                FileIcon(info: upload.info ?? IpaInfo(name: upload.name, bundleID: "", version: ""), side: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(upload.name).font(.headline).lineLimit(1)
-                    Text(words.0).font(.footnote).monospacedDigit().foregroundColor(words.1 == nil ? Look.coral : Look.soft).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                Button { model.clear(upload) } label: { Image(systemName: "xmark").font(.subheadline.weight(.semibold)).frame(width: 44, height: 44).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).foregroundColor(Look.soft).accessibilityLabel(upload.isOver ? "Close" : "Stop adding \(upload.name)").padding(-8)
-            }
-            if let v = words.1 { Bar(value: v) } else { Button("Try again") { model.retry(upload) }.buttonStyle(Pill()) }
-        }
-        .padding(14).panel()
     }
 }
 
@@ -128,6 +94,7 @@ struct SourcesView: View {
     @State private var text = ""
     @State private var busy = false
     @State private var problem: String?
+    @State private var reading: Source?
 
     var body: some View {
         NavigationStack {
@@ -138,9 +105,9 @@ struct SourcesView: View {
                         if busy { ProgressView() } else { Button("Add", action: add).disabled(text.isEmpty) }
                     }
                     if let problem { Text(problem).font(.footnote).foregroundColor(Look.coral) }
-                } header: { Text("Follow a repo") } footer: { Text("App Shelf looks for new releases that include an .ipa. The repo has to be public.") }
+                } header: { Text("Follow a repo") } footer: { Text("App Installer looks for new releases that include an .ipa. The repo has to be public.") }
                     .listRowBackground(Look.card)
-                Section("App Shelf") { line(model.me, isMe: true) }.listRowBackground(Look.card)
+                Section("App Installer") { line(model.me, isMe: true) }.listRowBackground(Look.card)
                 if !model.extras.sources.isEmpty {
                     Section("Your repos") {
                         ForEach(model.extras.sources) { line($0) }.onDelete { model.extras.sources.remove(atOffsets: $0) }
@@ -153,6 +120,7 @@ struct SourcesView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { close() } } }
             .refreshable { await Task { await model.checkSources() }.value }
             .task { await model.checkSources() }
+            .sheet(item: $reading) { NotesView(source: $0) }
         }
     }
 
@@ -166,10 +134,11 @@ struct SourcesView: View {
         let new = isMe ? model.selfUpdate != nil : s.hasNew
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(isMe ? "App Shelf" : s.repo).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(isMe ? "App Installer" : s.repo).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 if let p = model.sourceProblems[s.repo] { Text(p).font(.footnote).foregroundColor(Look.coral) }
                 else if let r = s.latest { Text([r.tag, r.date > .distantPast ? Look.day(r.date) : "", Look.size(r.bytes)].filter { !$0.isEmpty }.joined(separator: ", ")).font(.footnote).foregroundColor(Look.soft) }
-                else { Text(model.checkingSources ? "Checking" : "Not checked yet").font(.footnote).foregroundColor(Look.soft) }
+                if s.latest?.notes != nil { Button("What's new") { reading = s }.font(.footnote).buttonStyle(.borderless).padding(.vertical, 4) }
+                if s.latest == nil, model.sourceProblems[s.repo] == nil { Text(model.checkingSources ? "Checking" : "Not checked yet").font(.footnote).foregroundColor(Look.soft) }
             }
             Spacer(minLength: 0)
             if new { Button(isMe ? "Update" : s.taken == nil ? "Install" : "Update") { model.add(s); close() }.buttonStyle(Pill()) }

@@ -1,14 +1,23 @@
 import Foundation
 
+/// A group of apps you made.
+public struct AppSet: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID, name: String, apps: Set<String>
+    public init(id: UUID = UUID(), name: String, apps: Set<String> = []) { self.id = id; self.name = name; self.apps = apps }
+}
+
 /// Everything you set up yourself. This is what a backup holds. The appdb login is never in it.
 public struct Extras: Codable, Equatable, Sendable {
     public var pinned: Set<String> = [], hidden: Set<String> = []
     public var notes: [String: String] = [:]
     public var options: [String: InstallOptions] = [:]
     public var sources: [Source] = []
+    public var collections: [AppSet] = []
+    /// How many uploads of each app to keep. 0 keeps them all.
+    public var keep = 0
     public init() {}
 
-    private enum Keys: String, CodingKey { case pinned, hidden, notes, options, sources }
+    private enum Keys: String, CodingKey { case pinned, hidden, notes, options, sources, collections, keep }
     /// Parts missing from an older backup are left empty instead of refusing the whole file.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -17,6 +26,8 @@ public struct Extras: Codable, Equatable, Sendable {
         notes = try c.decodeIfPresent([String: String].self, forKey: .notes) ?? [:]
         options = try c.decodeIfPresent([String: InstallOptions].self, forKey: .options) ?? [:]
         sources = try c.decodeIfPresent([Source].self, forKey: .sources) ?? []
+        collections = try c.decodeIfPresent([AppSet].self, forKey: .collections) ?? []
+        keep = max(0, try c.decodeIfPresent(Int.self, forKey: .keep) ?? 0)
     }
 
     /// Adds a backup to what is here. What is here wins where both have something.
@@ -25,5 +36,8 @@ public struct Extras: Codable, Equatable, Sendable {
         notes.merge(other.notes) { mine, _ in mine }
         options.merge(other.options) { mine, _ in mine }
         for s in other.sources where !sources.contains(where: { $0.id == s.id }) { sources.append(s) }
+        for c in other.collections {
+            if let i = collections.firstIndex(where: { $0.id == c.id || $0.name.lowercased() == c.name.lowercased() }) { collections[i].apps.formUnion(c.apps) } else { collections.append(c) }
+        }
     }
 }

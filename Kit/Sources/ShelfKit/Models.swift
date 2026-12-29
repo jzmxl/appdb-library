@@ -52,8 +52,10 @@ public struct PastInstall: Equatable, Sendable {
     public var date: Date
     /// Why it failed, if it did.
     public var error: String?
+    public var bytes: Int64 = 0
 
-    public init(uuid: String = "", buildID: Int, name: String, version: String, date: Date, error: String? = nil) {
+    public init(uuid: String = "", buildID: Int, name: String, version: String, date: Date, error: String? = nil, bytes: Int64 = 0) {
+        self.bytes = bytes
         self.uuid = uuid; self.buildID = buildID; self.name = name; self.version = version; self.date = date; self.error = error
     }
 
@@ -62,6 +64,8 @@ public struct PastInstall: Equatable, Sendable {
         let o = j["object"]
         uuid = j["uuid"].string ?? ""; buildID = o["id"].int ?? 0; name = o["name"].string ?? ""; version = o["version"].string ?? ""; date = when
         error = j["error"].string.map(plainWords)
+        bytes = Int64(o["size"].int ?? 0)
+        if let v = j["version"].string { version = v }
     }
 }
 

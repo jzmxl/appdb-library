@@ -55,9 +55,10 @@ public enum Shelf {
         }
     }
 
-    public static func show(_ apps: [ShelfApp], order: ShelfOrder, search: String = "", filter: ShelfFilter = .all, pinned: Set<String> = [], hidden: Set<String> = []) -> [ShelfApp] {
+    public static func show(_ apps: [ShelfApp], order: ShelfOrder, search: String = "", filter: ShelfFilter = .all, pinned: Set<String> = [], hidden: Set<String> = [], in only: Set<String>? = nil) -> [ShelfApp] {
         let words = search.trimmingCharacters(in: .whitespaces)
         return apps.filter { app in
+            if let only, !only.contains(app.id) { return false }
             let fits: Bool
             switch filter {
             case .all: fits = !hidden.contains(app.id)
@@ -79,6 +80,11 @@ public enum Shelf {
             case .size: return a.newest.bytes == b.newest.bytes ? byName : a.newest.bytes > b.newest.bytes
             }
         }
+    }
+
+    /// Uploads past the newest few. The one on your phone is always kept, so you can see and reinstall it.
+    public static func surplus(_ app: ShelfApp, keep: Int) -> [Build] {
+        keep > 0 ? app.builds.dropFirst(keep).filter { $0.id != app.installed?.buildID } : []
     }
 
     /// Older uploads of apps that have a newer one.

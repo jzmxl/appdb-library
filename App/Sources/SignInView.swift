@@ -10,7 +10,7 @@ struct SignInView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("App Shelf").font(.system(.largeTitle, design: .rounded).weight(.bold))
+                    Text("App Installer").font(.system(.largeTitle, design: .rounded).weight(.bold))
                     Text("Your appdb library, ready to install.").font(.title3).foregroundColor(Look.soft)
                 }
                 .padding(.top, 48)

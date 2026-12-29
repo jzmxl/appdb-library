@@ -26,8 +26,12 @@ public struct Installer: Sendable {
     public func run(_ build: Build, options: InstallOptions = InstallOptions(), report: @Sendable (InstallStage) async -> Void) async throws {
         await report(.asking)
         let started: StartedInstall
-        do { started = try await client.install(build, options: options) }
-        catch let e as AppdbError { return await report(.failed(e.localizedDescription)) }
+        var asked = 0
+        while true {
+            do { started = try await client.install(build, options: options); break }
+            catch AppdbError.offline where asked < 3 { asked += 1; try await pause(Double(asked) * 4) }
+            catch let e as AppdbError { return await report(.failed(e.localizedDescription)) }
+        }
         await report(.signing(started))
 
         var ready = false, lost = 0, tries = 0

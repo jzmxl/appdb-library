@@ -5,7 +5,7 @@ enum Look {
     static let night = Color(red: 0.063, green: 0.075, blue: 0.110)
     static let card = Color(red: 0.114, green: 0.133, blue: 0.188)
     static let raised = Color(red: 0.176, green: 0.204, blue: 0.282)
-    static let pine = Color(red: 0.071, green: 0.212, blue: 0.192)
+    static let pine = Color(red: 0.086, green: 0.157, blue: 0.267)
     static let soft = Color(red: 0.690, green: 0.722, blue: 0.808)
     static let ink = Color(red: 0.040, green: 0.060, blue: 0.100)
     static let coral = Color(red: 1.0, green: 0.62, blue: 0.53)
@@ -26,19 +26,19 @@ enum Look {
 }
 
 enum Accent: String, CaseIterable {
-    case mint = "Mint", violet = "Violet", sky = "Sky", coral = "Coral", gold = "Gold"
+    case sky = "Sky", mint = "Mint", violet = "Violet", coral = "Coral", gold = "Gold"
     var color: Color {
         switch self {
         case .mint: return Color(red: 0.365, green: 0.792, blue: 0.647)
         case .violet: return Color(red: 0.706, green: 0.678, blue: 0.965)
-        case .sky: return Color(red: 0.490, green: 0.745, blue: 0.965)
+        case .sky: return Color(red: 0.424, green: 0.690, blue: 1.0)
         case .coral: return Color(red: 0.965, green: 0.627, blue: 0.510)
         case .gold: return Color(red: 0.941, green: 0.757, blue: 0.376)
         }
     }
 }
 
-private struct AccentKey: EnvironmentKey { static let defaultValue = Accent.mint.color }
+private struct AccentKey: EnvironmentKey { static let defaultValue = Accent.sky.color }
 extension EnvironmentValues { var accent: Color { get { self[AccentKey.self] } set { self[AccentKey.self] = newValue } } }
 
 /// The app's own icon, or its first letter on a colour when appdb has none.

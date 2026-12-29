@@ -10,14 +10,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cd Kit && swift test 2>&1 | tail -30; exit ${PIPESTATUS[0]}
+
   app:
-    needs: tests
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Project tool
-        run: curl -fsSL -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q /tmp/x.zip -d /tmp && echo "/tmp/xcodegen/bin" >> "$GITHUB_PATH"
+      - run: curl -fsSL -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q /tmp/x.zip -d /tmp && echo "/tmp/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Build the .ipa
         run: |
           set -o pipefail
@@ -25,35 +24,56 @@ jobs:
           xcodebuild -project AppShelf.xcodeproj -scheme AppShelf -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath dev CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD" | sort -u | head -60
           cp -R dev/Build/Products/Release-iphoneos/AppShelf.app ../out/Payload/
-          cd ../out && zip -qry AppShelf.ipa Payload && unzip -tq AppShelf.ipa && rm -r Payload
-      - name: Pictures from a simulated iPhone
+          cd ../out && zip -qry AppInstaller.ipa Payload && unzip -tq AppInstaller.ipa && rm -r Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: ipa, path: out/AppInstaller.ipa, retention-days: 7 }
+      - name: Engine tests on a Mac
+        run: cd Kit && swift test 2>&1 | grep -E "error|Executed" | tail -5; exit ${PIPESTATUS[0]}
+
+  pictures:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: curl -fsSL -o /tmp/x.zip https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q /tmp/x.zip -d /tmp && echo "/tmp/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Build for a simulated iPhone
+        run: |
+          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=[x for v in json.load(sys.stdin)['devices'].values() for x in v if 'Pro Max' in x['name']];print(d[-1]['udid'])")
+          echo "ID=$ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$ID"
+          set -o pipefail
+          cd App && xcodegen --quiet
+          xcodebuild build-for-testing -project AppShelf.xcodeproj -scheme AppShelf -destination "id=$ID" -derivedDataPath sim 2>&1 | grep -E "error:|TEST BUILD" | sort -u
+          xcrun simctl bootstatus "$ID" -b > /dev/null
+      - name: Pictures
+        run: |
+          mkdir -p out
+          xcrun simctl install "$ID" App/sim/Build/Products/Debug-iphonesimulator/AppShelf.app
+          show() { xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo $1 > /dev/null; }
+          shot() { xcrun simctl io "$ID" screenshot "out/$1.png" 2> /dev/null; }
+          for s in signin shelf list signing failed details refused select news uploads review nodates sources settings storage stats queue empty; do show $s; sleep 6; shot $s; done
+          show fileflow; for n in 1 2 3 4 5 6 7 8; do sleep 5; shot file$n; done
+          show flow; for n in 1 2 3; do sleep 8; shot flow$n; done
+          xcrun simctl ui "$ID" content_size accessibility-large
+          show signing; sleep 6; shot bigtext; show stats; sleep 6; shot bigstats
+          xcrun simctl ui "$ID" content_size large
+          xcrun simctl launch --terminate-running-process "$ID" com.apple.Preferences > /dev/null; sleep 2
+          cd out && for f in *.png; do sips -Z 1100 "$f" > /dev/null; done
+      - name: Real file picker
         run: |
           set -o pipefail
-          cd App && xcodebuild -project AppShelf.xcodeproj -scheme AppShelf -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath sim CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD" | sort -u; cd ..
-          ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=[x for v in json.load(sys.stdin)['devices'].values() for x in v if 'Pro Max' in x['name']];print(d[-1]['udid'])")
-          xcrun simctl boot "$ID" && xcrun simctl bootstatus "$ID" -b > /dev/null
-          xcrun simctl install "$ID" App/sim/Build/Products/Debug-iphonesimulator/AppShelf.app
-          for s in signin shelf list signing failed details refused missing select news accent uploads review nodates files sources settings empty offline; do
-            xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo $s > /dev/null; sleep 6
-            xcrun simctl io "$ID" screenshot "out/$s.png" 2> /dev/null
-          done
-          xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo flow > /dev/null
-          for n in 1 2 3; do sleep 8; xcrun simctl io "$ID" screenshot "out/flow$n.png" 2> /dev/null; done
-          xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo fileflow > /dev/null
-          for n in 1 2 3 4 5 6; do sleep 5; xcrun simctl io "$ID" screenshot "out/file$n.png" 2> /dev/null; done
-          mkdir -p out && set +e
-          (cd App && xcodebuild test -project AppShelf.xcodeproj -scheme AppShelf -destination "id=$ID" -derivedDataPath sim -resultBundlePath ../picker.xcresult CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|passed|failed|STEP|TEST" | tail -30) | tee out/picker.txt
-          xcrun xcresulttool export attachments --path picker.xcresult --output-path shots > /dev/null 2>&1
-          python3 -c "import json,shutil; [shutil.copy('shots/'+a['exportedFileName'],'out/'+a['suggestedHumanReadableName'].split('_')[0]+'.png') for t in json.load(open('shots/manifest.json')) for a in t['attachments'] if a['suggestedHumanReadableName'].startswith('pick')]"
-          set -e
-          xcrun simctl ui "$ID" content_size accessibility-large
-          xcrun simctl launch --terminate-running-process "$ID" uk.co.jzmxl.appshelf -demo list > /dev/null; sleep 6
-          xcrun simctl io "$ID" screenshot out/bigtext.png 2> /dev/null
-          cd out && for f in *.png; do sips -Z 1100 "$f" > /dev/null; done
+          cd App && xcodebuild test-without-building -project AppShelf.xcodeproj -scheme AppShelf -destination "id=$ID" -derivedDataPath sim 2>&1 | grep -E "error:|STEP|Test Case.*(passed|failed)" | tee ../out/picker.txt
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: build, path: "out/*.*", retention-days: 7 }
-      - name: Publish
-        env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "v2.1-${{ github.run_number }}" out/AppShelf.ipa --target "$GITHUB_SHA" --title "App Shelf 2.1 (${{ github.run_number }})" --notes "Unsigned .ipa for iOS 16 or later. Sign it with your own certificate to install it."
+        with: { name: pictures, path: "out/*", retention-days: 7 }
+
+  publish:
+    needs: [tests, app, pictures]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: ipa }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          printf '%s\n' "- New name and icon" "- Live progress for every step, with time left" "- Statistics and spreadsheet export" "- Collections, queue order and pause" "- Automatic clean-up and automatic retry" "- Opens .zip files with an .ipa inside" "- Siri and Shortcuts" > notes.md
+          gh release create "v3.0-${{ github.run_number }}" AppInstaller.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "App Installer 3.0 (${{ github.run_number }})" --notes-file notes.md

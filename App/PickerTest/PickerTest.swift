@@ -24,7 +24,7 @@ final class PickerTest: XCTestCase {
         print("STEP open tapped, picker still up:", { sleep(4); return open.exists }())
         let asked = app.staticTexts["Install this app?"].waitForExistence(timeout: 15)
         shot("pick4")
-        XCTAssertTrue(asked, "the file never reached App Shelf")
+        XCTAssertTrue(asked, "the file never reached App Installer")
         XCTAssertTrue(app.staticTexts["sample.notes"].exists)
     }
 
@@ -32,7 +32,7 @@ final class PickerTest: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "files"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["In your App Shelf folder"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["In your App Installer folder"].waitForExistence(timeout: 20))
         app.buttons["Install"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Install this app?"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["sample.notes"].exists)

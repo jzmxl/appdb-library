@@ -38,6 +38,8 @@ struct OptionsView: View {
 struct StorageView: View {
     @EnvironmentObject private var model: ShelfModel
     @State private var asking = false
+    @State private var tidying = false
+    private var surplus: [Build] { model.apps.flatMap { Shelf.surplus($0, keep: model.extras.keep) } }
     private var old: [Build] { Shelf.leftovers(model.apps) }
     private func total(_ a: ShelfApp) -> Int64 { a.builds.reduce(0) { $0 + $1.bytes } }
 
@@ -58,6 +60,14 @@ struct StorageView: View {
                 else { Button("Delete \(old.count) older \(old.count == 1 ? "upload" : "uploads")", role: .destructive) { asking = true } }
             } footer: { Text(old.isEmpty ? "Every app has only its newest upload." : "Frees \(Look.size(old.reduce(0) { $0 + $1.bytes })). The newest upload of each app stays.") }
                 .listRowBackground(Look.card)
+            Section {
+                Picker("Keep of each app", selection: $model.extras.keep) {
+                    Text("Every upload").tag(0)
+                    ForEach([1, 2, 3, 5], id: \.self) { Text($0 == 1 ? "The newest" : "Newest \($0)").tag($0) }
+                }
+                if !surplus.isEmpty { Button("Clean up \(surplus.count) now", role: .destructive) { tidying = true } }
+            } header: { Text("Automatic clean-up") } footer: { Text(model.extras.keep == 0 ? "Off. Choose a number and App Installer deletes older uploads from appdb after each install." : "After each install, that app's older uploads are deleted from appdb for good. The one on your iPhone is always kept.") }
+                .listRowBackground(Look.card)
             Section("Biggest first") {
                 ForEach(model.apps.sorted { total($0) > total($1) }) { a in
                     HStack(spacing: 12) {
@@ -74,6 +84,9 @@ struct StorageView: View {
             .listRowBackground(Look.card)
         }
         .scrollContentBackground(.hidden).background(Look.night.ignoresSafeArea()).navigationTitle("Storage").navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Delete \(surplus.count) older \(surplus.count == 1 ? "upload" : "uploads") from appdb?", isPresented: $tidying, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { let s = surplus; Task { await model.delete(s) } }
+        } message: { Text("This can't be undone. Apps already on your iPhone aren't touched.") }
         .confirmationDialog("Delete \(old.count) older \(old.count == 1 ? "upload" : "uploads") from appdb?", isPresented: $asking, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await model.delete(old) } }
         } message: { Text("This can't be undone. Apps already on your iPhone aren't touched.") }

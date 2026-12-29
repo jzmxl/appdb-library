@@ -5,7 +5,9 @@ import FoundationNetworking
 
 public struct Release: Codable, Equatable, Sendable {
     public var tag: String, file: String, url: URL, bytes: Int64, date: Date
-    public init(tag: String, file: String, url: URL, bytes: Int64, date: Date) { self.tag = tag; self.file = file; self.url = url; self.bytes = bytes; self.date = date }
+    /// What the author wrote about it.
+    public var notes: String?
+    public init(tag: String, file: String, url: URL, bytes: Int64, date: Date, notes: String? = nil) { self.notes = notes; self.tag = tag; self.file = file; self.url = url; self.bytes = bytes; self.date = date }
 }
 
 /// A public GitHub repo that publishes an .ipa with its releases.
@@ -44,10 +46,10 @@ public enum GitHub {
         return all.items.filter { !$0["draft"].bool }.lazy.compactMap { r -> Release? in
             guard let tag = r["tag_name"].string, let a = r["assets"].items.first(where: { $0["name"].string?.lowercased().hasSuffix(".ipa") == true }),
                   let url = a["browser_download_url"].webURL, url.host == "github.com" else { return nil }
-            return Release(tag: tag, file: a["name"].string ?? "", url: url, bytes: Int64(a["size"].int ?? 0), date: r["published_at"].string.flatMap(dates.date) ?? .distantPast)
+            return Release(tag: tag, file: a["name"].string ?? "", url: url, bytes: Int64(a["size"].int ?? 0), date: r["published_at"].string.flatMap(dates.date) ?? .distantPast, notes: r["body"].string.map { String($0.prefix(4000)) })
         }.first
     }
 
-    /// App Shelf's own releases end in the build number, as in v2.0-14.
+    /// App Installer's own releases end in the build number, as in v2.0-14.
     public static func buildNumber(_ tag: String) -> Int? { tag.split(separator: "-").last.flatMap { Int($0) } }
 }
