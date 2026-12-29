@@ -28,7 +28,7 @@ public struct NotAnApp: Error, LocalizedError {
 }
 
 public enum IpaFile {
-    private struct Entry { var name: String, method: Int, packed: Int, full: Int, offset: Int }
+    private struct Entry { var name: String, method: Int, sum: Int, packed: Int, full: Int, offset: Int }
 
     public static func read(_ url: URL) throws -> IpaInfo {
         let file = try FileHandle(forReadingFrom: url)
@@ -52,6 +52,9 @@ public enum IpaFile {
                            minimumIOS: text("MinimumOSVersion"), bytes: Int64(size), icon: picture.flatMap { try? Data(unpack($0, file, size)) })
         } catch { throw NotAnApp() }
     }
+
+    private static let table: [UInt32] = (0..<256).map { i in (0..<8).reduce(UInt32(i)) { c, _ in c & 1 == 1 ? 0xedb8_8320 ^ (c >> 1) : c >> 1 } }
+    private static func checksum(_ b: [UInt8]) -> UInt32 { ~b.reduce(0xffff_ffff) { table[Int(($0 ^ UInt32($1)) & 0xff)] ^ ($0 >> 8) } }
 
     private static func bytes(_ f: FileHandle, _ at: Int, _ count: Int) throws -> [UInt8] {
         guard at >= 0, count >= 0 else { throw BadZip() }
@@ -80,7 +83,7 @@ public enum IpaFile {
         while p + 46 <= all.count, n(all, p, 4) == 0x0201_4b50 {
             let nameLength = n(all, p + 28, 2), extra = n(all, p + 30, 2), note = n(all, p + 32, 2)
             guard p + 46 + nameLength + extra <= all.count else { throw BadZip() }
-            var e = Entry(name: String(decoding: all[(p + 46)..<(p + 46 + nameLength)], as: UTF8.self), method: n(all, p + 10, 2), packed: n(all, p + 20, 4), full: n(all, p + 24, 4), offset: n(all, p + 42, 4))
+            var e = Entry(name: String(decoding: all[(p + 46)..<(p + 46 + nameLength)], as: UTF8.self), method: n(all, p + 10, 2), sum: n(all, p + 16, 4), packed: n(all, p + 20, 4), full: n(all, p + 24, 4), offset: n(all, p + 42, 4))
             var x = p + 46 + nameLength
             let stop = x + extra
             while x + 4 <= stop {
@@ -103,10 +106,14 @@ public enum IpaFile {
         let head = try bytes(f, e.offset, 30)
         guard n(head, 0, 4) == 0x0403_4b50 else { throw BadZip() }
         let raw = try bytes(f, e.offset + 30 + n(head, 26, 2) + n(head, 28, 2), e.packed)
+        let out: [UInt8]
         switch e.method {
-        case 0: return raw
-        case 8: return try inflate(raw, limit: 8_000_000)
+        case 0: out = raw
+        case 8: out = try inflate(raw, limit: 8_000_000)
         default: throw BadZip()
         }
+        // Each file in a zip carries a checksum. Damaged contents stop here, before anything tries to make sense of them.
+        guard checksum(out) == UInt32(e.sum) else { throw BadZip() }
+        return out
     }
 }

@@ -21,7 +21,7 @@ final class AddingTests: XCTestCase {
     func testDamagedFilesNeverCrash() throws {
         let good = [UInt8](try Data(contentsOf: fixture("Sample")))
         var g = SystemRandomNumberGenerator()
-        for _ in 0..<1500 {
+        for _ in 0..<4000 {
             var b = good
             for _ in 0..<Int.random(in: 1...8, using: &g) { b[Int.random(in: 0..<b.count, using: &g)] = UInt8.random(in: 0...255, using: &g) }
             let u = temp(); try Data(b).write(to: u); _ = try? IpaFile.read(u); try? FileManager.default.removeItem(at: u)
