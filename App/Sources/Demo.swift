@@ -86,10 +86,9 @@ import SwiftUI
             let names = ["Cookalong", "Cameras", "Cookalong", "Games", "NAS Downloads", "Cookalong", "Cameras"], bad = i % 13 == 7
             return LogEntry(name: names[i % 7], bundleID: "", version: "1", bytes: Int64(6 + i % 5 * 7) * 1_000_000, date: .now - Double(i * i) * 86400 * 0.045, took: [.upload: 9, .check: 6, .sign: Double(33 + i % 9), .install: 14], error: bad ? "Your signing certificate has been revoked." : nil)
         }
-        m.running?.track = trip(whole, 31, [(.upload, 16), (.check, 6)], .sign, 21)
-        if picture == "failed" { m.running?.track = trip(whole, 31, [(.upload, 16), (.check, 6)], .sign, 4) }
+        running?.track = trip(whole, 31, [(.upload, 16), (.check, 6)], .sign, picture == "failed" ? 4 : 21)
         if ["shelf", "news", "queue"].contains(picture) { m.extras.collections = [AppSet(name: "Mine", apps: ["uk.co.jzmxl.games"]), AppSet(name: "PS5")] }
-        if picture == "queue" { m.queue = [games, nas] }
+        if picture == "queue" { queue = [games, nas, builds[5]] }
         if picture == "nodates" {
             m.pose(builds: builds.map { b in var b = b; b.added = nil; return b }, history: history)
             return m

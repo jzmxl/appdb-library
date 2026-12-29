@@ -49,6 +49,7 @@ struct JourneyCard<Buttons: View>: View {
                 }
                 if failure == nil { Bar(value: p.done) }
                 VStack(alignment: .leading, spacing: 10) { ForEach(track.kinds, id: \.self) { step($0, t.date) } }
+                if let failure, track.current == nil { Text(failure).font(.footnote).foregroundColor(Look.coral).fixedSize(horizontal: false, vertical: true) }
                 buttons()
             }
         }
@@ -64,7 +65,7 @@ struct JourneyCard<Buttons: View>: View {
                 else if seconds != nil { Image(systemName: "checkmark.circle.fill").foregroundColor(accent) }
                 else { Image(systemName: "circle").foregroundColor(Look.soft) }
             }
-            .font(.subheadline).frame(width: 20, height: 20)
+            .font(.subheadline).frame(width: 20, height: 20).dynamicTypeSize(...DynamicTypeSize.xLarge)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title(k, done: seconds != nil && !active)).font(.subheadline.weight(active ? .semibold : .regular)).foregroundColor(active || seconds != nil ? .white : Look.soft)
                 if active, let d = failure ?? detail(k, now) { Text(d).font(.footnote).monospacedDigit().foregroundColor(failure == nil ? Look.soft : Look.coral).fixedSize(horizontal: false, vertical: true) }

@@ -38,4 +38,33 @@ final class PickerTest: XCTestCase {
         XCTAssertTrue(app.staticTexts["sample.notes"].exists)
         shot("pick5")
     }
+
+    func testQueueOpensAndPauses() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "signing"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["1 more waiting"].waitForExistence(timeout: 20))
+        app.buttons["Pause"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Paused, 1 waiting"].waitForExistence(timeout: 5))
+        app.staticTexts["Paused, 1 waiting"].tap()
+        XCTAssertTrue(app.navigationBars["Waiting"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["NAS Downloads"].exists)
+    }
+
+    func testStatisticsAndCollections() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "shelf"]
+        app.launch()
+        app.buttons["Statistics"].tap()
+        XCTAssertTrue(app.staticTexts["Installs each week"].waitForExistence(timeout: 10))
+        app.buttons["Year"].tap()
+        XCTAssertTrue(app.staticTexts["Installs each month"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        app.buttons["Add apps"].tap()
+        app.buttons["New collection"].tap()
+        let name = app.textFields["Name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.typeText("Tools"); app.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Tools"].waitForExistence(timeout: 5))
+    }
 }

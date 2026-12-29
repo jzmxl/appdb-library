@@ -83,7 +83,7 @@ struct StatsView: View {
                     })
                 }
             }
-            .frame(height: 170)
+            .frame(height: 170).dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
         .padding(14).panel()
     }

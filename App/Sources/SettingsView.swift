@@ -53,7 +53,7 @@ struct SettingsView: View {
                 } header: { Text("App Installer") } footer: { Text("Notifications tell you about new GitHub releases, and when PLUS has a week left. iOS decides how often App Installer can check.") }
                     .listRowBackground(Look.card)
                 Section {
-                    if let backup { ShareLink("Save a backup", item: backup) }
+                    if let backup { ShareLink(item: backup) { Text("Save a backup") } }
                     Button("Load a backup") { FilePicker.shared.show([.json], many: false) { if let u = $0.first { load(u) } } }
                 } footer: { Text("Holds your pins, notes, collections, hidden apps, install options and GitHub repos. Your login is never in it.") }
                     .listRowBackground(Look.card)
