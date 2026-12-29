@@ -8,23 +8,20 @@ final class PickerTest: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "files"]
+        if FileManager.default.fileExists(atPath: "/tmp/shelf-nofix") { app.launchArguments += ["-nofix"] }
         app.launch()
         app.buttons["Add apps"].tap()
         app.buttons["Install from Files"].tap()
-        sleep(4); shot("pick1")
-        let file = app.cells.matching(NSPredicate(format: "label CONTAINS 'Sample Notes'")).firstMatch
-        if !file.waitForExistence(timeout: 5) {
-            for name in ["Browse", "On My iPhone", "App Shelf"] {
-                let b = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", name, name + ",")).allElementsBoundByIndex.last { $0.isHittable }
-                print("STEP \(name) \(b != nil)")
-                b?.tap(); sleep(2)
-            }
-        }
+        // The picker opens in App Shelf's own folder. The first time it can be slow to draw.
+        let file = app.cells.matching(NSPredicate(format: "label CONTAINS 'Sample Notes' OR identifier CONTAINS 'Sample Notes'")).firstMatch
+        let there = file.waitForExistence(timeout: 60)
         shot("pick2")
-        XCTAssertTrue(file.waitForExistence(timeout: 8), "file not listed")
+        if !there { print("STEP cells", app.cells.allElementsBoundByIndex.map { $0.label + "|" + $0.identifier }) }
+        XCTAssertTrue(there, "file not listed")
         file.tap(); sleep(1); shot("pick3")
         let open = app.buttons["Open"].firstMatch
         if open.exists && open.isHittable { open.tap() }
+        print("STEP open tapped, picker still up:", { sleep(4); return open.exists }())
         let asked = app.staticTexts["Install this app?"].waitForExistence(timeout: 15)
         shot("pick4")
         XCTAssertTrue(asked, "the file never reached App Shelf")

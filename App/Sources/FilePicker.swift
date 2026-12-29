@@ -18,6 +18,8 @@ enum Signing {
     /// iOS's file picker finds the app by ID to hand the file over. When re-signing changed the ID it finds nothing,
     /// and Open does nothing. This gives the picker the ID that was really signed.
     static func fixPicker() {
+        NSLog("SHELF signed as %@, app id %@", identifier ?? "nil", Bundle.main.bundleIdentifier ?? "nil")
+        if ProcessInfo.processInfo.arguments.contains("-nofix") { return }
         guard !done, let real = identifier, !real.contains("*"), real != Bundle.main.bundleIdentifier else { return }
         done = true
         dlopen("/System/Library/PrivateFrameworks/DocumentManager.framework/DocumentManager", RTLD_NOW)
@@ -26,6 +28,7 @@ enum Signing {
         typealias Setter = @convention(c) (AnyObject, Selector, NSString?) -> Void
         let original = unsafeBitCast(method_getImplementation(method), to: Setter.self)
         let fixed: @convention(block) (AnyObject, NSString?) -> Void = { me, _ in original(me, name, real as NSString) }
+        NSLog("SHELF picker fixed")
         method_setImplementation(method, imp_implementationWithBlock(fixed))
     }
 }
